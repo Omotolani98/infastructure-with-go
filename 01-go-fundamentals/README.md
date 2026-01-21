@@ -23,13 +23,13 @@ This module covers the foundational concepts of Go programming. You'll learn the
 
 By the end of this module, you will be able to:
 
-- [ ] Set up a Go development environment
-- [ ] Understand Go's type system and variable declarations
-- [ ] Write functions with multiple return values
-- [ ] Use control flow structures (if, for, switch)
-- [ ] Work with arrays, slices, and maps
-- [ ] Understand pointers and their use cases
-- [ ] Create and organize Go packages
+- [x] Set up a Go development environment
+- [x] Understand Go's type system and variable declarations
+- [x] Write functions with multiple return values
+- [x] Use control flow structures (if, for, switch)
+- [x] Work with arrays, slices, and maps
+- [x] Understand pointers and their use cases
+- [x] Create and organize Go packages
 
 ---
 
@@ -355,49 +355,49 @@ Build an in-memory contact book.
 ## Checklist
 
 ### Environment Setup
-- [ ] Go installed (1.21+)
-- [ ] GOPATH configured
-- [ ] IDE/editor set up with Go support
-- [ ] First "Hello World" program running
+- [x] Go installed (1.21+)
+- [x] GOPATH configured
+- [x] IDE/editor set up with Go support
+- [x] First "Hello World" program running
 
 ### Variables & Types
-- [ ] Understand var vs := declaration
-- [ ] Know all basic types
-- [ ] Can do type conversions
-- [ ] Understand zero values
-- [ ] Can use constants and iota
+- [x] Understand var vs := declaration
+- [x] Know all basic types
+- [x] Can do type conversions
+- [x] Understand zero values
+- [x] Can use constants and iota
 
 ### Functions
-- [ ] Write basic functions
-- [ ] Use multiple return values
-- [ ] Understand named returns
-- [ ] Write variadic functions
-- [ ] Use anonymous functions
+- [x] Write basic functions
+- [x] Use multiple return values
+- [x] Understand named returns
+- [x] Write variadic functions
+- [x] Use anonymous functions
 
 ### Control Flow
-- [ ] if/else statements
-- [ ] for loops (all variations)
-- [ ] switch statements
-- [ ] range over collections
-- [ ] break, continue, goto
+- [x] if/else statements
+- [x] for loops (all variations)
+- [x] switch statements
+- [x] range over collections
+- [x] break, continue, goto
 
 ### Collections
-- [ ] Arrays vs slices
-- [ ] Slice operations (append, copy, slice)
-- [ ] Map operations (create, read, update, delete)
-- [ ] Iterate over collections
+- [x] Arrays vs slices
+- [x] Slice operations (append, copy, slice)
+- [x] Map operations (create, read, update, delete)
+- [x] Iterate over collections
 
 ### Pointers
-- [ ] Understand & and * operators
-- [ ] Pass pointers to functions
-- [ ] Know when to use pointers
+- [x] Understand & and * operators
+- [x] Pass pointers to functions
+- [x] Know when to use pointers
 
 ### Packages
-- [ ] Create a Go module
-- [ ] Import standard library packages
-- [ ] Import external packages
-- [ ] Create your own package
-- [ ] Understand exported vs unexported
+- [x] Create a Go module
+- [x] Import standard library packages
+- [x] Import external packages
+- [x] Create your own package
+- [x] Understand exported vs unexported
 
 ---
 

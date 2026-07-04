@@ -1,287 +1,150 @@
-# Module 08: Databases
+# Module 08: Databases 💾
 
-## Overview
+> **The pitch:** Three databases, three personalities: Postgres (the reliable workhorse), Redis (the speed demon), and etcd (the brain of Kubernetes — literally, your whole cluster lives inside it). By the end you'll have built a URL shortener with a cache layer, which is a real interview-question-grade project.
 
-Database interaction is fundamental to infrastructure tools. This module covers working with SQL databases, Redis, and etcd - the key-value store used by Kubernetes. You'll learn connection pooling, migrations, and best practices for data persistence.
+**⏱️ Total: ~6–7 hours in 20–30 min quests.**
 
-**Why this matters for Infrastructure Engineering:**
-- Infrastructure state needs persistent storage
-- Kubernetes uses etcd as its backing store
-- Configuration management often uses databases
-- Metrics and logging systems require data storage
+**You need:** Modules 01–03 + Docker installed (just to *run* the databases — one command each, no Docker knowledge needed yet; that's Module 09).
 
 ---
 
-## Prerequisites
-
-- Completed Part 1: Go Foundations
-- Basic SQL knowledge
-- Docker for running databases locally
-
----
-
-## Learning Objectives
-
-By the end of this module, you will be able to:
-
-- [ ] Connect to PostgreSQL and perform CRUD operations
-- [ ] Use connection pooling effectively
-- [ ] Write and run database migrations
-- [ ] Work with Redis for caching and queues
-- [ ] Use etcd for configuration and coordination
-- [ ] Handle transactions properly
-- [ ] Test database code
-
----
-
-## Key Concepts
-
-### 1. PostgreSQL with database/sql
-
-```go
-import (
-    "database/sql"
-    "time"
-
-    _ "github.com/lib/pq"
-)
-
-// Connection setup
-func connectDB() (*sql.DB, error) {
-    connStr := "host=localhost port=5432 user=postgres password=secret dbname=myapp sslmode=disable"
-
-    db, err := sql.Open("postgres", connStr)
-    if err != nil {
-        return nil, err
-    }
-
-    // Configure connection pool
-    db.SetMaxOpenConns(25)
-    db.SetMaxIdleConns(5)
-    db.SetConnMaxLifetime(5 * time.Minute)
-
-    // Verify connection
-    if err := db.Ping(); err != nil {
-        return nil, err
-    }
-
-    return db, nil
-}
-
-// Basic CRUD operations
-type User struct {
-    ID        int
-    Name      string
-    Email     string
-    CreatedAt time.Time
-}
-
-// Create
-func createUser(db *sql.DB, name, email string) (int, error) {
-    var id int
-    err := db.QueryRow(
-        "INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id",
-        name, email,
-    ).Scan(&id)
-    return id, err
-}
-
-// Read single
-func getUser(db *sql.DB, id int) (*User, error) {
-    user := &User{}
-    err := db.QueryRow(
-        "SELECT id, name, email, created_at FROM users WHERE id = $1",
-        id,
-    ).Scan(&user.ID, &user.Name, &user.Email, &user.CreatedAt)
-
-    if err == sql.ErrNoRows {
-        return nil, nil
-    }
-    return user, err
-}
-
-// Read multiple
-func listUsers(db *sql.DB) ([]User, error) {
-    rows, err := db.Query("SELECT id, name, email, created_at FROM users")
-    if err != nil {
-        return nil, err
-    }
-    defer rows.Close()
-
-    var users []User
-    for rows.Next() {
-        var u User
-        if err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.CreatedAt); err != nil {
-            return nil, err
-        }
-        users = append(users, u)
-    }
-
-    return users, rows.Err()
-}
-
-// Update
-func updateUser(db *sql.DB, id int, name, email string) error {
-    result, err := db.Exec(
-        "UPDATE users SET name = $1, email = $2 WHERE id = $3",
-        name, email, id,
-    )
-    if err != nil {
-        return err
-    }
-
-    affected, err := result.RowsAffected()
-    if err != nil {
-        return err
-    }
-
-    if affected == 0 {
-        return sql.ErrNoRows
-    }
-
-    return nil
-}
-
-// Delete
-func deleteUser(db *sql.DB, id int) error {
-    _, err := db.Exec("DELETE FROM users WHERE id = $1", id)
-    return err
-}
-```
-
-### 2. Using sqlx (Enhanced database/sql)
-
-```go
-import (
-    "github.com/jmoiron/sqlx"
-    _ "github.com/lib/pq"
-)
-
-type User struct {
-    ID        int       `db:"id"`
-    Name      string    `db:"name"`
-    Email     string    `db:"email"`
-    CreatedAt time.Time `db:"created_at"`
-}
-
-func connectSqlx() (*sqlx.DB, error) {
-    return sqlx.Connect("postgres", "postgres://user:pass@localhost/db")
-}
-
-// Get single record
-func getUser(db *sqlx.DB, id int) (*User, error) {
-    var user User
-    err := db.Get(&user, "SELECT * FROM users WHERE id = $1", id)
-    return &user, err
-}
-
-// Get multiple records
-func listUsers(db *sqlx.DB) ([]User, error) {
-    var users []User
-    err := db.Select(&users, "SELECT * FROM users ORDER BY created_at DESC")
-    return users, err
-}
-
-// Named queries
-func createUser(db *sqlx.DB, user *User) error {
-    query := `INSERT INTO users (name, email) VALUES (:name, :email) RETURNING id`
-    rows, err := db.NamedQuery(query, user)
-    if err != nil {
-        return err
-    }
-    defer rows.Close()
-
-    if rows.Next() {
-        rows.Scan(&user.ID)
-    }
-    return nil
-}
-
-// In clause with named parameters
-func getUsersByIDs(db *sqlx.DB, ids []int) ([]User, error) {
-    query, args, err := sqlx.In("SELECT * FROM users WHERE id IN (?)", ids)
-    if err != nil {
-        return nil, err
-    }
-
-    query = db.Rebind(query)
-
-    var users []User
-    err = db.Select(&users, query, args...)
-    return users, err
-}
-```
-
-### 3. Transactions
-
-```go
-// Basic transaction
-func transferFunds(db *sql.DB, fromID, toID int, amount float64) error {
-    tx, err := db.Begin()
-    if err != nil {
-        return err
-    }
-
-    // Deferred rollback (no-op if committed)
-    defer tx.Rollback()
-
-    // Debit from account
-    _, err = tx.Exec(
-        "UPDATE accounts SET balance = balance - $1 WHERE id = $2",
-        amount, fromID,
-    )
-    if err != nil {
-        return err
-    }
-
-    // Credit to account
-    _, err = tx.Exec(
-        "UPDATE accounts SET balance = balance + $1 WHERE id = $2",
-        amount, toID,
-    )
-    if err != nil {
-        return err
-    }
-
-    return tx.Commit()
-}
-
-// Transaction wrapper
-func withTransaction(db *sql.DB, fn func(*sql.Tx) error) error {
-    tx, err := db.Begin()
-    if err != nil {
-        return err
-    }
-
-    defer func() {
-        if p := recover(); p != nil {
-            tx.Rollback()
-            panic(p)
-        }
-    }()
-
-    if err := fn(tx); err != nil {
-        tx.Rollback()
-        return err
-    }
-
-    return tx.Commit()
-}
-
-// Usage
-err := withTransaction(db, func(tx *sql.Tx) error {
-    // Multiple operations in transaction
-    return nil
-})
-```
-
-### 4. Migrations with golang-migrate
+## 🚀 Quick Win (7 minutes — talk to a real database)
 
 ```bash
-# Install migrate CLI
-go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
+# 1. A real Postgres in one line (delete it later with: docker rm -f pg)
+docker run -d --name pg -e POSTGRES_PASSWORD=secret -p 5432:5432 postgres:16
 
-# Create migration
+mkdir -p ~/go-quests/08 && cd ~/go-quests/08
+go mod init quests/08
+go get github.com/lib/pq
+cat << 'EOF' > main.go
+package main
+
+import (
+    "database/sql"
+    "fmt"
+    "log"
+
+    _ "github.com/lib/pq"
+)
+
+func main() {
+    db, err := sql.Open("postgres",
+        "host=localhost user=postgres password=secret sslmode=disable")
+    if err != nil {
+        log.Fatal(err)
+    }
+    var version string
+    if err := db.QueryRow("SELECT version()").Scan(&version); err != nil {
+        log.Fatal(err)
+    }
+    fmt.Println("🐘 says:", version)
+}
+EOF
+go run main.go
+```
+
+Your Go code just had a conversation with PostgreSQL. ✅ That `_ "github.com/lib/pq"` blank import from Module 01? This is what it was for — the driver registers itself.
+
+> 🔁 **Back after a break?** `docker start pg`, run the Quick Win, next unticked box.
+
+---
+
+## 🗺️ Quest Map
+
+| Quest | Time | You get |
+|-------|------|---------|
+| 1. Postgres CRUD 🌟 | ~30 min | The Query/Scan rhythm you'll use forever |
+| 2. Transactions | ~20 min | All-or-nothing operations |
+| 3. Migrations | ~20 min | Schema changes as versioned files |
+| 4. Redis | ~25 min | Caching — the classic pattern |
+| 5. etcd | ~25 min | Meet Kubernetes' actual brain |
+| 6. Testing DB code | ~20 min | sqlmock — Module 04's fakes, database edition |
+| 🏗️ Boss fight | ~90 min | URL shortener: Postgres + Redis cache |
+
+---
+
+## Quest 1: Postgres CRUD 🌟 ⏱️ ~30 min
+
+**One sentence:** Everything is Query → Scan-into-variables → check `sql.ErrNoRows`, with `$1 $2` placeholders keeping you safe from SQL injection.
+
+```go
+// Create — RETURNING gives back the generated id:
+var id int
+err := db.QueryRow(
+    "INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id",
+    name, email,
+).Scan(&id)
+
+// Read one:
+u := &User{}
+err = db.QueryRow("SELECT id, name, email FROM users WHERE id = $1", id).
+    Scan(&u.ID, &u.Name, &u.Email)
+if err == sql.ErrNoRows {
+    // not found — a normal outcome, not a disaster
+}
+
+// Read many — the rows loop, a rhythm worth internalizing:
+rows, err := db.Query("SELECT id, name, email FROM users")
+if err != nil { return nil, err }
+defer rows.Close()
+for rows.Next() {
+    var u User
+    if err := rows.Scan(&u.ID, &u.Name, &u.Email); err != nil {
+        return nil, err
+    }
+    users = append(users, u)
+}
+return users, rows.Err()
+
+// Update/Delete:
+_, err = db.Exec("DELETE FROM users WHERE id = $1", id)
+```
+
+⚠️ **The rule that keeps you off the news:** never build SQL with `fmt.Sprintf`. Always `$1, $2` placeholders. Always.
+
+**👐 Try it now:** Create the table straight from Go (`db.Exec` a `CREATE TABLE IF NOT EXISTS users (...)`), then write and call all four CRUD functions. Watch rows survive program restarts — that's the whole point of databases, and it never stops being a little bit magic.
+
+**🎯 Done when:** you insert 2 users, restart the program, and they're still there.
+
+- [ ] Quest 1 complete 🌟
+
+---
+
+## Quest 2: Transactions ⏱️ ~20 min
+
+**One sentence:** `Begin` → do several things → `Commit`, and if anything fails the deferred `Rollback` makes it all never-have-happened.
+
+```go
+func transferFunds(db *sql.DB, fromID, toID int, amount float64) error {
+    tx, err := db.Begin()
+    if err != nil { return err }
+    defer tx.Rollback() // harmless no-op if we commit; lifesaver if we bail early
+
+    if _, err := tx.Exec("UPDATE accounts SET balance = balance - $1 WHERE id = $2", amount, fromID); err != nil {
+        return err
+    }
+    if _, err := tx.Exec("UPDATE accounts SET balance = balance + $1 WHERE id = $2", amount, toID); err != nil {
+        return err
+    }
+    return tx.Commit()
+}
+```
+
+**👐 Try it now:** Build the accounts table, seed two accounts, transfer money. Then make the second UPDATE fail on purpose (typo the table name) and confirm the first update *didn't* happen. Money neither created nor destroyed — banking regulators love this one trick.
+
+**🎯 Done when:** a mid-transaction failure leaves balances untouched.
+
+- [ ] Quest 2 complete
+
+---
+
+## Quest 3: Migrations ⏱️ ~20 min
+
+**One sentence:** Schema changes live in numbered `.up.sql`/`.down.sql` files, so every environment can replay them in order — it's git-for-your-schema.
+
+```bash
+go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
 migrate create -ext sql -dir migrations -seq create_users_table
 ```
 
@@ -298,473 +161,171 @@ CREATE TABLE users (
 DROP TABLE IF EXISTS users;
 ```
 
+```bash
+migrate -path migrations -database "postgres://postgres:secret@localhost:5432/postgres?sslmode=disable" up
+```
+
+**👐 Try it now:** Move your Quest 1 `CREATE TABLE` into a migration, run `up`, then `down`, then `up` again. Add a second migration that adds a column. Time-travel achieved.
+
+**🎯 Done when:** `up`/`down`/`up` round-trips cleanly and you never hand-type `CREATE TABLE` in psql again.
+
+- [ ] Quest 3 complete
+
+---
+
+## Quest 4: Redis ⏱️ ~25 min
+
+**One sentence:** Redis is a dictionary on the network with superpowers (TTLs, pub/sub, atomic ops) — and the cache-aside pattern here is 80% of what it's used for in the wild.
+
+```bash
+docker run -d --name redis -p 6379:6379 redis:7
+go get github.com/redis/go-redis/v9
+```
+
 ```go
-import (
-    "github.com/golang-migrate/migrate/v4"
-    "github.com/golang-migrate/migrate/v4/database/postgres"
-    _ "github.com/golang-migrate/migrate/v4/source/file"
-)
+rdb := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
 
-func runMigrations(db *sql.DB) error {
-    driver, err := postgres.WithInstance(db, &postgres.Config{})
-    if err != nil {
-        return err
+// It's a dictionary with an expiry date:
+rdb.Set(ctx, "greeting", "hello", 10*time.Minute)
+val, err := rdb.Get(ctx, "greeting").Result()
+if err == redis.Nil { /* key expired or never existed */ }
+
+// THE caching pattern (cache-aside) — memorize the shape:
+func getUserCached(ctx context.Context, rdb *redis.Client, db *sql.DB, id int) (*User, error) {
+    key := fmt.Sprintf("user:%d", id)
+
+    if cached, err := rdb.Get(ctx, key).Result(); err == nil {
+        var u User
+        json.Unmarshal([]byte(cached), &u)
+        return &u, nil                     // 🏎️ cache hit: microseconds
     }
 
-    m, err := migrate.NewWithDatabaseInstance(
-        "file://migrations",
-        "postgres",
-        driver,
-    )
-    if err != nil {
-        return err
-    }
+    u, err := getUser(db, id)              // 🐢 cache miss: hit Postgres
+    if err != nil { return nil, err }
 
-    if err := m.Up(); err != nil && err != migrate.ErrNoChange {
-        return err
-    }
-
-    return nil
+    data, _ := json.Marshal(u)
+    rdb.Set(ctx, key, data, 5*time.Minute) // stash for next time
+    return u, nil
 }
 ```
 
-### 5. Redis
+**👐 Try it now:** Wire this in front of your Quest 1 `getUser` with hit/miss print statements. Call it twice — watch `MISS` then `HIT`. Add timing and see the speed gap.
+
+**🎯 Done when:** second call prints `HIT` and is visibly faster.
+
+- [ ] Quest 4 complete
+
+---
+
+## Quest 5: etcd — Kubernetes' Brain 🧠 ⏱️ ~25 min
+
+**One sentence:** etcd is a key-value store whose party trick is **watch** — you subscribe to a key prefix and get pushed every change, which is *literally the mechanism* that makes Kubernetes reactive.
+
+```bash
+docker run -d --name etcd -p 2379:2379 quay.io/coreos/etcd:v3.5.9 \
+  etcd --advertise-client-urls http://0.0.0.0:2379 --listen-client-urls http://0.0.0.0:2379
+go get go.etcd.io/etcd/client/v3
+```
 
 ```go
-import (
-    "context"
-    "time"
+client, err := clientv3.New(clientv3.Config{
+    Endpoints: []string{"localhost:2379"}, DialTimeout: 5 * time.Second,
+})
 
-    "github.com/redis/go-redis/v9"
-)
+client.Put(ctx, "/config/app/loglevel", "debug")
+resp, _ := client.Get(ctx, "/config/", clientv3.WithPrefix())
 
-func connectRedis() *redis.Client {
-    return redis.NewClient(&redis.Options{
-        Addr:     "localhost:6379",
-        Password: "",
-        DB:       0,
-    })
-}
-
-func redisBasics(ctx context.Context, rdb *redis.Client) error {
-    // Set with expiration
-    err := rdb.Set(ctx, "key", "value", 10*time.Minute).Err()
-    if err != nil {
-        return err
+// The magic — a channel of changes:
+watchChan := client.Watch(ctx, "/config/", clientv3.WithPrefix())
+for watchResp := range watchChan {
+    for _, ev := range watchResp.Events {
+        fmt.Printf("🔔 %s: %s = %s\n", ev.Type, ev.Kv.Key, ev.Kv.Value)
     }
-
-    // Get
-    val, err := rdb.Get(ctx, "key").Result()
-    if err == redis.Nil {
-        fmt.Println("key does not exist")
-    } else if err != nil {
-        return err
-    }
-    fmt.Println("key:", val)
-
-    // Delete
-    rdb.Del(ctx, "key")
-
-    return nil
-}
-
-// Caching pattern
-func getWithCache(ctx context.Context, rdb *redis.Client, db *sql.DB, userID int) (*User, error) {
-    cacheKey := fmt.Sprintf("user:%d", userID)
-
-    // Try cache first
-    cached, err := rdb.Get(ctx, cacheKey).Result()
-    if err == nil {
-        var user User
-        json.Unmarshal([]byte(cached), &user)
-        return &user, nil
-    }
-
-    // Cache miss - get from DB
-    user, err := getUser(db, userID)
-    if err != nil {
-        return nil, err
-    }
-
-    // Store in cache
-    data, _ := json.Marshal(user)
-    rdb.Set(ctx, cacheKey, data, 5*time.Minute)
-
-    return user, nil
-}
-
-// Pub/Sub
-func redisPubSub(ctx context.Context, rdb *redis.Client) {
-    // Publisher
-    go func() {
-        for i := 0; i < 10; i++ {
-            rdb.Publish(ctx, "channel", fmt.Sprintf("message %d", i))
-            time.Sleep(time.Second)
-        }
-    }()
-
-    // Subscriber
-    pubsub := rdb.Subscribe(ctx, "channel")
-    defer pubsub.Close()
-
-    for msg := range pubsub.Channel() {
-        fmt.Println("Received:", msg.Payload)
-    }
-}
-
-// Distributed lock
-func redisLock(ctx context.Context, rdb *redis.Client, key string, ttl time.Duration) (bool, error) {
-    return rdb.SetNX(ctx, key, "locked", ttl).Result()
-}
-
-func redisUnlock(ctx context.Context, rdb *redis.Client, key string) error {
-    return rdb.Del(ctx, key).Err()
 }
 ```
 
-### 6. etcd
+**👐 Try it now:** Terminal A runs the watcher. Terminal B runs a program that Puts new values. Watch A light up in real time. Now hold this thought: *when you `kubectl apply` something, this exact push is how every controller finds out.* You've seen behind the curtain two modules early.
+
+**🎯 Done when:** terminal A reacts instantly to writes from terminal B.
+
+- [ ] Quest 5 complete
+
+---
+
+## Quest 6: Testing DB Code ⏱️ ~20 min
+
+**One sentence:** [sqlmock](https://github.com/DATA-DOG/go-sqlmock) hands you a fake `*sql.DB` that returns scripted rows — Module 04 fakes, database edition, zero Postgres required.
 
 ```go
-import (
-    "context"
-    "time"
-
-    clientv3 "go.etcd.io/etcd/client/v3"
-)
-
-func connectEtcd() (*clientv3.Client, error) {
-    return clientv3.New(clientv3.Config{
-        Endpoints:   []string{"localhost:2379"},
-        DialTimeout: 5 * time.Second,
-    })
-}
-
-func etcdBasics(ctx context.Context, client *clientv3.Client) error {
-    // Put
-    _, err := client.Put(ctx, "/config/database/host", "localhost")
-    if err != nil {
-        return err
-    }
-
-    // Get
-    resp, err := client.Get(ctx, "/config/database/host")
-    if err != nil {
-        return err
-    }
-
-    for _, kv := range resp.Kvs {
-        fmt.Printf("%s: %s\n", kv.Key, kv.Value)
-    }
-
-    // Get with prefix
-    resp, err = client.Get(ctx, "/config/", clientv3.WithPrefix())
-    if err != nil {
-        return err
-    }
-
-    // Delete
-    _, err = client.Delete(ctx, "/config/database/host")
-
-    return err
-}
-
-// Watch for changes
-func etcdWatch(ctx context.Context, client *clientv3.Client) {
-    watchChan := client.Watch(ctx, "/config/", clientv3.WithPrefix())
-
-    for watchResp := range watchChan {
-        for _, event := range watchResp.Events {
-            switch event.Type {
-            case clientv3.EventTypePut:
-                fmt.Printf("PUT: %s = %s\n", event.Kv.Key, event.Kv.Value)
-            case clientv3.EventTypeDelete:
-                fmt.Printf("DELETE: %s\n", event.Kv.Key)
-            }
-        }
-    }
-}
-
-// Distributed lock with etcd
-func etcdLock(ctx context.Context, client *clientv3.Client, lockKey string) error {
-    session, err := concurrency.NewSession(client)
-    if err != nil {
-        return err
-    }
-    defer session.Close()
-
-    mutex := concurrency.NewMutex(session, lockKey)
-
-    if err := mutex.Lock(ctx); err != nil {
-        return err
-    }
-    defer mutex.Unlock(ctx)
-
-    // Critical section
-    fmt.Println("Lock acquired, doing work...")
-
-    return nil
-}
-
-// Leader election
-func etcdLeaderElection(ctx context.Context, client *clientv3.Client) error {
-    session, err := concurrency.NewSession(client)
-    if err != nil {
-        return err
-    }
-    defer session.Close()
-
-    election := concurrency.NewElection(session, "/election/")
-
-    // Campaign to become leader
-    if err := election.Campaign(ctx, "node-1"); err != nil {
-        return err
-    }
-
-    fmt.Println("I am the leader!")
-
-    // Leader work...
-
-    // Resign leadership
-    return election.Resign(ctx)
-}
-```
-
-### 7. Testing Database Code
-
-```go
-import (
-    "testing"
-
-    "github.com/DATA-DOG/go-sqlmock"
-)
-
 func TestGetUser(t *testing.T) {
-    // Create mock database
-    db, mock, err := sqlmock.New()
-    if err != nil {
-        t.Fatalf("error creating mock: %v", err)
-    }
+    db, mock, _ := sqlmock.New()
     defer db.Close()
 
-    // Set up expectations
-    rows := sqlmock.NewRows([]string{"id", "name", "email", "created_at"}).
-        AddRow(1, "John", "john@example.com", time.Now())
+    rows := sqlmock.NewRows([]string{"id", "name", "email"}).
+        AddRow(1, "Ada", "ada@example.com")
+    mock.ExpectQuery("SELECT .* FROM users").WithArgs(1).WillReturnRows(rows)
 
-    mock.ExpectQuery("SELECT .* FROM users").
-        WithArgs(1).
-        WillReturnRows(rows)
-
-    // Call the function
     user, err := getUser(db, 1)
     if err != nil {
-        t.Errorf("unexpected error: %v", err)
+        t.Fatalf("unexpected error: %v", err)
     }
-
-    if user.Name != "John" {
-        t.Errorf("expected name John, got %s", user.Name)
+    if user.Name != "Ada" {
+        t.Errorf("got %s; want Ada", user.Name)
     }
-
-    // Verify expectations were met
-    if err := mock.ExpectationsWereMet(); err != nil {
-        t.Errorf("unfulfilled expectations: %v", err)
-    }
-}
-
-// Integration testing with testcontainers
-import (
-    "github.com/testcontainers/testcontainers-go"
-    "github.com/testcontainers/testcontainers-go/wait"
-)
-
-func TestIntegration(t *testing.T) {
-    if testing.Short() {
-        t.Skip("skipping integration test")
-    }
-
-    ctx := context.Background()
-
-    // Start PostgreSQL container
-    req := testcontainers.ContainerRequest{
-        Image:        "postgres:15",
-        ExposedPorts: []string{"5432/tcp"},
-        Env: map[string]string{
-            "POSTGRES_PASSWORD": "test",
-            "POSTGRES_DB":       "testdb",
-        },
-        WaitingFor: wait.ForLog("database system is ready"),
-    }
-
-    container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-        ContainerRequest: req,
-        Started:          true,
-    })
-    if err != nil {
-        t.Fatal(err)
-    }
-    defer container.Terminate(ctx)
-
-    // Get connection string
-    host, _ := container.Host(ctx)
-    port, _ := container.MappedPort(ctx, "5432")
-
-    connStr := fmt.Sprintf("postgres://postgres:test@%s:%s/testdb?sslmode=disable", host, port.Port())
-
-    // Run tests against real database
-    db, err := sql.Open("postgres", connStr)
-    if err != nil {
-        t.Fatal(err)
-    }
-    defer db.Close()
-
-    // Your tests here...
 }
 ```
 
----
+(For later, when it matters: [testcontainers-go](https://github.com/testcontainers/testcontainers-go) spins up *real* throwaway Postgres containers inside tests. File it away.)
 
-## Hands-on Exercises
+**🎯 Done when:** your `getUser` test passes with `docker stop pg` — no database running at all.
 
-### Exercise 1: CRUD Application
-Build a complete CRUD API for a blog:
-1. Posts table with title, content, author
-2. Comments table with foreign key
-3. Pagination for listing
-4. Full-text search
-
-### Exercise 2: Connection Pool Tuning
-Create a load test that:
-1. Simulates many concurrent connections
-2. Measures query performance
-3. Tunes pool settings
-4. Observes the effects
-
-### Exercise 3: Caching Layer
-Implement a caching layer:
-1. Read-through cache
-2. Write-through cache
-3. Cache invalidation
-4. TTL management
-
-### Exercise 4: etcd Config Store
-Build a configuration store with etcd:
-1. Store app configuration
-2. Watch for changes
-3. Hot-reload on updates
-4. Handle disconnections
-
-### Exercise 5: Database Testing
-Write comprehensive tests:
-1. Unit tests with mocks
-2. Integration tests with containers
-3. Migration tests
-4. Performance benchmarks
+- [ ] Quest 6 complete
 
 ---
 
-## Mini-Projects
+## 🏗️ Boss Fight: URL Shortener ⏱️ ~90 min (3 tidy sessions)
 
-### Project 1: Key-Value Store
-Build a distributed key-value store.
+The classic system-design interview project — and you already know every ingredient: HTTP (Module 06), Postgres (Quest 1), Redis caching (Quest 4).
 
-**Requirements:**
-- HTTP API for get/set/delete
-- Multiple storage backends (memory, postgres, redis)
-- TTL support
-- Watch functionality
-- Replication (bonus)
+**The spec:**
+1. `POST /shorten` with `{"url": "https://very-long-url..."}` → returns `{"code": "a1B2c3"}` (random 6 chars); store code→URL in Postgres (via a migration! Quest 3)
+2. `GET /{code}` → HTTP 302 redirect to the stored URL
+3. Redis cache on lookups: hit Redis first, fall back to Postgres, populate cache (Quest 4 pattern verbatim)
+4. `GET /stats/{code}` → click count (increment in Redis with `Incr` — atomic, no mutex needed)
+5. Unknown code → clean 404 JSON, not a panic
 
-### Project 2: Job Queue
-Create a job queue system.
+**Session split:** ① shorten + store + redirect (Postgres only), ② Redis cache layer, ③ stats + polish.
 
-**Requirements:**
-- Enqueue/dequeue jobs
-- Priority queues
-- Delayed jobs
-- Retry logic
-- Dead letter queue
+**🎯 Done when:** you shorten a real URL, open `localhost:8080/a1B2c3` in your browser, and land on the real page. Then show someone. Seriously — this one demos well.
 
-### Project 3: Configuration Service
-Build a configuration management service.
-
-**Requirements:**
-- Store configurations by environment
-- Version history
-- Validation
-- Change notifications
-- Access control
-
-### Project 4: Session Store
-Create a session management system.
-
-**Requirements:**
-- Create/read/update/delete sessions
-- Automatic expiration
-- Redis backend
-- Secure token generation
-- Concurrent access
+- [ ] 🏆 Boss down — **commit:** `git commit -am "Module 08: URL shortener with cache — hire me 💾"`
 
 ---
 
-## Resources
+## 🧪 Optional Side Quests
 
-### Official Documentation
-- [database/sql Package](https://pkg.go.dev/database/sql)
-- [pq (PostgreSQL driver)](https://github.com/lib/pq)
-- [go-redis](https://github.com/redis/go-redis)
-- [etcd Client](https://etcd.io/docs/v3.5/dev-guide/interacting_v3/)
-
-### Libraries
-- [sqlx](https://github.com/jmoiron/sqlx) - Extensions to database/sql
-- [golang-migrate](https://github.com/golang-migrate/migrate) - Migrations
-- [sqlmock](https://github.com/DATA-DOG/go-sqlmock) - SQL mocking
-- [testcontainers-go](https://github.com/testcontainers/testcontainers-go) - Integration testing
-
-### Tutorials
-- [Go database/sql tutorial](http://go-database-sql.org/)
-- [Working with PostgreSQL](https://www.calhoun.io/connecting-to-a-postgresql-database-with-gos-database-sql-package/)
+- **Job queue** (~45 min): Redis `LPUSH`/`BRPOP` = a real work queue. Producer + 3 worker goroutines (Module 03 reunion tour).
+- **Config hot-reload** (~30 min): app reads config from etcd and updates itself live via watch. This is 60% of a Kubernetes controller already.
+- **sqlx upgrade** (~20 min): swap Quest 1's manual `Scan` chains for [sqlx](https://github.com/jmoiron/sqlx)'s `db.Get(&user, ...)` with struct tags. Feel the boilerplate melt.
 
 ---
 
-## Checklist
+## 😵 Overwhelmed? The minimum viable module
 
-### PostgreSQL
-- [ ] Connect with proper config
-- [ ] Configure connection pool
-- [ ] CRUD operations
-- [ ] Parameterized queries
-- [ ] Handle NULL values
-- [ ] Use transactions
-
-### Migrations
-- [ ] Create migrations
-- [ ] Run up/down migrations
-- [ ] Version control migrations
-- [ ] Test migrations
-
-### Redis
-- [ ] Connect and configure
-- [ ] Basic operations (get/set/delete)
-- [ ] Expiration/TTL
-- [ ] Pub/Sub
-- [ ] Distributed locks
-
-### etcd
-- [ ] Connect to cluster
-- [ ] Key-value operations
-- [ ] Watch for changes
-- [ ] Leader election
-- [ ] Distributed locks
-
-### Testing
-- [ ] Mock database connections
-- [ ] Integration tests with containers
-- [ ] Test transactions
-- [ ] Benchmark queries
+Quest 1 + Quest 4 + boss fight without the stats endpoint. Postgres CRUD and cache-aside are the two skills everything else assumes. etcd can wait until Module 10 makes it exciting.
 
 ---
 
-## Next Steps
+## 📚 If you want more
 
-Congratulations on completing Part 2: Systems Programming! Move on to:
+- [Go database/sql tutorial](http://go-database-sql.org/) — short and definitive
+- [go-redis docs](https://github.com/redis/go-redis) · [etcd docs](https://etcd.io/docs/)
+- [golang-migrate](https://github.com/golang-migrate/migrate)
 
-**[09-docker-containers](../09-docker-containers/)** - Working with containers and the Docker SDK.
+---
+
+## ➡️ Next up
+
+🎉 **Part 2 complete — you're a systems programmer now.** The container saga begins:
+
+**[09-docker-containers](../09-docker-containers/)** — you'll control Docker *from Go code*, which is exactly as cool as it sounds.

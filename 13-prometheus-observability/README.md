@@ -1,545 +1,228 @@
-# Module 13: Prometheus & Observability
+# Module 13: Prometheus & Observability 📈
 
-## Overview
+> **The pitch:** Everything you've built so far is a black box. This module gives it eyes. Three lines of Go and your app has a `/metrics` endpoint; add Prometheus and Grafana and suddenly you have *live dashboards of your own code*. Fair warning: watching your own graphs move is genuinely addictive — this is the module people don't want to stop playing with.
 
-Observability is critical for operating infrastructure at scale. This module covers instrumenting Go applications with Prometheus, building custom exporters, and integrating with the broader observability ecosystem. You'll learn the patterns used by production monitoring systems.
+**⏱️ Total: ~5–6 hours in 20–30 min quests.**
 
-**Why this matters for Infrastructure Engineering:**
-- Prometheus is the standard for cloud-native monitoring
-- Every infrastructure tool needs metrics
-- Understanding metrics helps debug production issues
-- Alerting enables proactive operations
+**You need:** Modules 01–03 + 06. Docker for running Prometheus/Grafana. (K8s modules NOT required — you can do this right after Module 06 as a fun detour.)
 
 ---
 
-## Prerequisites
+## 🚀 Quick Win (7 minutes — your app gets a pulse)
 
-- Completed Part 1-3
-- Basic understanding of monitoring concepts
-- Docker for running Prometheus locally
+```bash
+mkdir -p ~/go-quests/13 && cd ~/go-quests/13
+go mod init quests/13
+go get github.com/prometheus/client_golang/prometheus/promhttp
+cat << 'EOF' > main.go
+package main
 
----
-
-## Learning Objectives
-
-By the end of this module, you will be able to:
-
-- [ ] Instrument Go applications with Prometheus
-- [ ] Build custom exporters
-- [ ] Create and expose metrics
-- [ ] Set up alerting rules
-- [ ] Use OpenTelemetry for tracing
-- [ ] Build observability dashboards
-
----
-
-## Key Concepts
-
-### 1. Prometheus Metrics Basics
-
-```go
 import (
     "net/http"
 
-    "github.com/prometheus/client_golang/prometheus"
-    "github.com/prometheus/client_golang/prometheus/promauto"
     "github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// Counter - only goes up
-var httpRequestsTotal = promauto.NewCounterVec(
+func main() {
+    http.Handle("/metrics", promhttp.Handler())
+    http.ListenAndServe(":8080", nil)
+}
+EOF
+go run main.go &
+curl -s localhost:8080/metrics | head -20
+```
+
+Look at all that! Goroutine counts, memory stats, GC timing — **the Go runtime instruments itself for free.** Every Prometheus-monitored Go service on Earth starts exactly here. ✅ (`kill %1` to stop.)
+
+> 🔁 **Back after a break?** `curl localhost:8080/metrics | grep myapp` on whatever you built last, then next unticked box.
+
+---
+
+## 🗺️ Quest Map
+
+| Quest | Time | You get |
+|-------|------|---------|
+| 1. The four metric types 🌟 | ~25 min | Counter, Gauge, Histogram, Summary |
+| 2. Instrument an HTTP server | ~25 min | The middleware trifecta everyone uses |
+| 3. Run Prometheus + PromQL | ~30 min | Query your own metrics — the fun begins |
+| 4. Grafana | ~25 min | The pretty graphs. THE reward quest |
+| 5. Alerts | ~20 min | Rules that page people (not you, yet) |
+| 6. Structured logs | ~15 min | zap: logs a machine can search |
+| 🏗️ Boss fight | ~90 min | Full observability stack for YOUR url-shortener |
+
+---
+
+## Quest 1: The Four Metric Types 🌟 ⏱️ ~25 min
+
+**One sentence:** Counter only goes up (requests served), Gauge goes both ways (active connections), Histogram buckets durations (latency), Summary is Histogram's fussy cousin you'll rarely need.
+
+```go
+import (
+    "github.com/prometheus/client_golang/prometheus"
+    "github.com/prometheus/client_golang/prometheus/promauto"
+)
+
+// Counter — lifetime total. Only ever .Inc() / .Add():
+var requestsTotal = promauto.NewCounterVec(
     prometheus.CounterOpts{
-        Name: "http_requests_total",
-        Help: "Total number of HTTP requests",
+        Name: "myapp_http_requests_total",
+        Help: "Total HTTP requests",
     },
-    []string{"method", "path", "status"},
+    []string{"method", "path", "status"},   // labels = free-form dimensions
 )
 
-// Gauge - can go up and down
+// Gauge — current value. Up AND down:
 var activeConnections = promauto.NewGauge(
-    prometheus.GaugeOpts{
-        Name: "active_connections",
-        Help: "Number of active connections",
-    },
+    prometheus.GaugeOpts{Name: "myapp_active_connections", Help: "Right-now connections"},
 )
 
-// Histogram - distributions with buckets
+// Histogram — observations sorted into buckets (for latencies, sizes):
 var requestDuration = promauto.NewHistogramVec(
     prometheus.HistogramOpts{
-        Name:    "http_request_duration_seconds",
-        Help:    "HTTP request duration in seconds",
-        Buckets: prometheus.DefBuckets, // .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10
+        Name:    "myapp_request_duration_seconds",
+        Help:    "Request duration",
+        Buckets: prometheus.DefBuckets,   // sensible defaults, don't overthink
     },
     []string{"method", "path"},
 )
 
-// Summary - similar to histogram but calculates quantiles
-var requestSize = promauto.NewSummaryVec(
-    prometheus.SummaryOpts{
-        Name:       "http_request_size_bytes",
-        Help:       "HTTP request size in bytes",
-        Objectives: map[float64]float64{0.5: 0.05, 0.9: 0.01, 0.99: 0.001},
-    },
-    []string{"method"},
-)
-
-func main() {
-    http.Handle("/metrics", promhttp.Handler())
-    http.ListenAndServe(":8080", nil)
-}
+// Using them is one-liners:
+requestsTotal.WithLabelValues("GET", "/todos", "200").Inc()
+activeConnections.Inc()   // ...later... activeConnections.Dec()
+requestDuration.WithLabelValues("GET", "/todos").Observe(0.042)
 ```
 
-### 2. Instrumenting HTTP Servers
+⚠️ **The one design rule:** labels multiply. `method × path × status` is fine; a `user_id` label with a million users will melt Prometheus. Low-cardinality labels only.
+
+**👐 Try it now:** Add a counter and a gauge to your Quick Win app; bump them from a dummy endpoint; watch the numbers move in `/metrics` with repeated curls.
+
+**🎯 Done when:** you can name which type fits: "jobs processed" (counter), "queue depth" (gauge), "job duration" (histogram).
+
+- [ ] Quest 1 complete 🌟
+
+---
+
+## Quest 2: Instrument an HTTP Server ⏱️ ~25 min
+
+**One sentence:** One middleware (Module 06 Quest 3!) gives every endpoint the sacred trio: request count, duration, in-flight gauge.
 
 ```go
-import (
-    "net/http"
-    "time"
-
-    "github.com/prometheus/client_golang/prometheus"
-    "github.com/prometheus/client_golang/prometheus/promauto"
-    "github.com/prometheus/client_golang/prometheus/promhttp"
-)
-
-var (
-    httpRequests = promauto.NewCounterVec(
-        prometheus.CounterOpts{
-            Namespace: "myapp",
-            Subsystem: "http",
-            Name:      "requests_total",
-            Help:      "Total HTTP requests",
-        },
-        []string{"method", "path", "status"},
-    )
-
-    httpDuration = promauto.NewHistogramVec(
-        prometheus.HistogramOpts{
-            Namespace: "myapp",
-            Subsystem: "http",
-            Name:      "request_duration_seconds",
-            Help:      "HTTP request duration",
-            Buckets:   []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5},
-        },
-        []string{"method", "path"},
-    )
-
-    httpInFlight = promauto.NewGauge(
-        prometheus.GaugeOpts{
-            Namespace: "myapp",
-            Subsystem: "http",
-            Name:      "requests_in_flight",
-            Help:      "HTTP requests currently in flight",
-        },
-    )
-)
-
-// Middleware for automatic instrumentation
-func instrumentHandler(path string, handler http.Handler) http.Handler {
+func instrument(path string, next http.Handler) http.Handler {
     return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
         start := time.Now()
-        httpInFlight.Inc()
-        defer httpInFlight.Dec()
+        inFlight.Inc()
+        defer inFlight.Dec()
 
-        // Wrap response writer to capture status code
-        wrapped := &statusResponseWriter{ResponseWriter: w, statusCode: 200}
+        wrapped := &statusWriter{ResponseWriter: w, status: 200}
+        next.ServeHTTP(wrapped, r)
 
-        handler.ServeHTTP(wrapped, r)
-
-        duration := time.Since(start).Seconds()
-        status := fmt.Sprintf("%d", wrapped.statusCode)
-
-        httpRequests.WithLabelValues(r.Method, path, status).Inc()
-        httpDuration.WithLabelValues(r.Method, path).Observe(duration)
+        requestsTotal.WithLabelValues(r.Method, path, fmt.Sprint(wrapped.status)).Inc()
+        requestDuration.WithLabelValues(r.Method, path).Observe(time.Since(start).Seconds())
     })
 }
 
-type statusResponseWriter struct {
+type statusWriter struct {
     http.ResponseWriter
-    statusCode int
+    status int
 }
 
-func (w *statusResponseWriter) WriteHeader(code int) {
-    w.statusCode = code
+func (w *statusWriter) WriteHeader(code int) {
+    w.status = code
     w.ResponseWriter.WriteHeader(code)
 }
-
-func main() {
-    mux := http.NewServeMux()
-
-    mux.Handle("/api/users", instrumentHandler("/api/users", http.HandlerFunc(usersHandler)))
-    mux.Handle("/api/orders", instrumentHandler("/api/orders", http.HandlerFunc(ordersHandler)))
-    mux.Handle("/metrics", promhttp.Handler())
-
-    http.ListenAndServe(":8080", mux)
-}
 ```
 
-### 3. Custom Collectors
+**👐 Try it now:** Wrap a couple of toy endpoints (one fast, one with `time.Sleep(300*time.Millisecond)`, one that returns 500 randomly ~10% of the time — this fake flakiness makes Quests 3–5 way more fun). Hammer them with a curl loop.
 
-```go
-import (
-    "github.com/prometheus/client_golang/prometheus"
-)
+**🎯 Done when:** `/metrics` shows per-path counts and duration buckets that match what you did to the app.
 
-// Custom collector for dynamic metrics
-type DatabaseCollector struct {
-    db *sql.DB
+- [ ] Quest 2 complete
 
-    connections *prometheus.Desc
-    queries     *prometheus.Desc
-}
+---
 
-func NewDatabaseCollector(db *sql.DB) *DatabaseCollector {
-    return &DatabaseCollector{
-        db: db,
-        connections: prometheus.NewDesc(
-            "database_connections",
-            "Number of database connections",
-            []string{"state"},
-            nil,
-        ),
-        queries: prometheus.NewDesc(
-            "database_queries_total",
-            "Total database queries",
-            nil,
-            nil,
-        ),
-    }
-}
+## Quest 3: Run Prometheus + PromQL ⏱️ ~30 min
 
-func (c *DatabaseCollector) Describe(ch chan<- *prometheus.Desc) {
-    ch <- c.connections
-    ch <- c.queries
-}
-
-func (c *DatabaseCollector) Collect(ch chan<- prometheus.Metric) {
-    stats := c.db.Stats()
-
-    ch <- prometheus.MustNewConstMetric(
-        c.connections,
-        prometheus.GaugeValue,
-        float64(stats.OpenConnections),
-        "open",
-    )
-
-    ch <- prometheus.MustNewConstMetric(
-        c.connections,
-        prometheus.GaugeValue,
-        float64(stats.InUse),
-        "in_use",
-    )
-
-    ch <- prometheus.MustNewConstMetric(
-        c.connections,
-        prometheus.GaugeValue,
-        float64(stats.Idle),
-        "idle",
-    )
-}
-
-func main() {
-    db, _ := sql.Open("postgres", "...")
-
-    collector := NewDatabaseCollector(db)
-    prometheus.MustRegister(collector)
-
-    http.Handle("/metrics", promhttp.Handler())
-    http.ListenAndServe(":8080", nil)
-}
-```
-
-### 4. Building an Exporter
-
-```go
-package main
-
-import (
-    "encoding/json"
-    "net/http"
-
-    "github.com/prometheus/client_golang/prometheus"
-    "github.com/prometheus/client_golang/prometheus/promhttp"
-)
-
-// External service metrics
-type ServiceMetrics struct {
-    ActiveUsers int     `json:"active_users"`
-    Requests    int64   `json:"total_requests"`
-    ErrorRate   float64 `json:"error_rate"`
-    Uptime      float64 `json:"uptime_seconds"`
-}
-
-type ServiceExporter struct {
-    serviceURL string
-    client     *http.Client
-
-    activeUsers *prometheus.Desc
-    requests    *prometheus.Desc
-    errorRate   *prometheus.Desc
-    uptime      *prometheus.Desc
-    scrapeErrors prometheus.Counter
-}
-
-func NewServiceExporter(url string) *ServiceExporter {
-    return &ServiceExporter{
-        serviceURL: url,
-        client:     &http.Client{Timeout: 5 * time.Second},
-
-        activeUsers: prometheus.NewDesc(
-            "service_active_users",
-            "Number of active users",
-            nil, nil,
-        ),
-        requests: prometheus.NewDesc(
-            "service_requests_total",
-            "Total requests processed",
-            nil, nil,
-        ),
-        errorRate: prometheus.NewDesc(
-            "service_error_rate",
-            "Current error rate",
-            nil, nil,
-        ),
-        uptime: prometheus.NewDesc(
-            "service_uptime_seconds",
-            "Service uptime in seconds",
-            nil, nil,
-        ),
-        scrapeErrors: prometheus.NewCounter(prometheus.CounterOpts{
-            Name: "service_exporter_scrape_errors_total",
-            Help: "Total scrape errors",
-        }),
-    }
-}
-
-func (e *ServiceExporter) Describe(ch chan<- *prometheus.Desc) {
-    ch <- e.activeUsers
-    ch <- e.requests
-    ch <- e.errorRate
-    ch <- e.uptime
-    e.scrapeErrors.Describe(ch)
-}
-
-func (e *ServiceExporter) Collect(ch chan<- prometheus.Metric) {
-    metrics, err := e.fetchMetrics()
-    if err != nil {
-        e.scrapeErrors.Inc()
-        e.scrapeErrors.Collect(ch)
-        return
-    }
-
-    ch <- prometheus.MustNewConstMetric(e.activeUsers, prometheus.GaugeValue, float64(metrics.ActiveUsers))
-    ch <- prometheus.MustNewConstMetric(e.requests, prometheus.CounterValue, float64(metrics.Requests))
-    ch <- prometheus.MustNewConstMetric(e.errorRate, prometheus.GaugeValue, metrics.ErrorRate)
-    ch <- prometheus.MustNewConstMetric(e.uptime, prometheus.GaugeValue, metrics.Uptime)
-    e.scrapeErrors.Collect(ch)
-}
-
-func (e *ServiceExporter) fetchMetrics() (*ServiceMetrics, error) {
-    resp, err := e.client.Get(e.serviceURL + "/status")
-    if err != nil {
-        return nil, err
-    }
-    defer resp.Body.Close()
-
-    var metrics ServiceMetrics
-    if err := json.NewDecoder(resp.Body).Decode(&metrics); err != nil {
-        return nil, err
-    }
-
-    return &metrics, nil
-}
-
-func main() {
-    exporter := NewServiceExporter("http://localhost:9000")
-    prometheus.MustRegister(exporter)
-
-    http.Handle("/metrics", promhttp.Handler())
-    log.Println("Starting exporter on :9100")
-    log.Fatal(http.ListenAndServe(":9100", nil))
-}
-```
-
-### 5. OpenTelemetry Tracing
-
-```go
-import (
-    "context"
-
-    "go.opentelemetry.io/otel"
-    "go.opentelemetry.io/otel/attribute"
-    "go.opentelemetry.io/otel/exporters/jaeger"
-    "go.opentelemetry.io/otel/sdk/resource"
-    sdktrace "go.opentelemetry.io/otel/sdk/trace"
-    semconv "go.opentelemetry.io/otel/semconv/v1.4.0"
-    "go.opentelemetry.io/otel/trace"
-)
-
-func initTracer() (*sdktrace.TracerProvider, error) {
-    exporter, err := jaeger.New(jaeger.WithCollectorEndpoint(
-        jaeger.WithEndpoint("http://localhost:14268/api/traces"),
-    ))
-    if err != nil {
-        return nil, err
-    }
-
-    tp := sdktrace.NewTracerProvider(
-        sdktrace.WithBatcher(exporter),
-        sdktrace.WithResource(resource.NewWithAttributes(
-            semconv.SchemaURL,
-            semconv.ServiceNameKey.String("my-service"),
-            attribute.String("environment", "production"),
-        )),
-    )
-
-    otel.SetTracerProvider(tp)
-    return tp, nil
-}
-
-func processRequest(ctx context.Context, userID string) error {
-    tracer := otel.Tracer("my-service")
-
-    ctx, span := tracer.Start(ctx, "processRequest")
-    defer span.End()
-
-    span.SetAttributes(
-        attribute.String("user.id", userID),
-    )
-
-    // Child span
-    if err := fetchUserData(ctx, userID); err != nil {
-        span.RecordError(err)
-        return err
-    }
-
-    return nil
-}
-
-func fetchUserData(ctx context.Context, userID string) error {
-    tracer := otel.Tracer("my-service")
-
-    ctx, span := tracer.Start(ctx, "fetchUserData",
-        trace.WithAttributes(attribute.String("user.id", userID)),
-    )
-    defer span.End()
-
-    // Database call
-    _, dbSpan := tracer.Start(ctx, "database.query")
-    // Do database query...
-    dbSpan.End()
-
-    return nil
-}
-
-func main() {
-    tp, err := initTracer()
-    if err != nil {
-        log.Fatal(err)
-    }
-    defer tp.Shutdown(context.Background())
-
-    // Your application code...
-}
-```
-
-### 6. Logging with Structure
-
-```go
-import (
-    "os"
-
-    "go.uber.org/zap"
-    "go.uber.org/zap/zapcore"
-)
-
-func initLogger() *zap.Logger {
-    config := zap.NewProductionConfig()
-    config.EncoderConfig.TimeKey = "timestamp"
-    config.EncoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
-
-    logger, _ := config.Build()
-    return logger
-}
-
-func main() {
-    logger := initLogger()
-    defer logger.Sync()
-
-    // Structured logging
-    logger.Info("Server starting",
-        zap.String("host", "localhost"),
-        zap.Int("port", 8080),
-    )
-
-    // With context
-    reqLogger := logger.With(
-        zap.String("request_id", "abc123"),
-        zap.String("user_id", "user456"),
-    )
-
-    reqLogger.Info("Processing request")
-    reqLogger.Error("Request failed",
-        zap.Error(err),
-        zap.Duration("duration", time.Since(start)),
-    )
-}
-
-// HTTP middleware for request logging
-func loggingMiddleware(logger *zap.Logger) func(http.Handler) http.Handler {
-    return func(next http.Handler) http.Handler {
-        return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-            start := time.Now()
-            requestID := uuid.New().String()
-
-            // Add to context
-            ctx := context.WithValue(r.Context(), "request_id", requestID)
-            r = r.WithContext(ctx)
-
-            wrapped := &responseWriter{ResponseWriter: w, statusCode: 200}
-            next.ServeHTTP(wrapped, r)
-
-            logger.Info("HTTP request",
-                zap.String("request_id", requestID),
-                zap.String("method", r.Method),
-                zap.String("path", r.URL.Path),
-                zap.Int("status", wrapped.statusCode),
-                zap.Duration("duration", time.Since(start)),
-                zap.String("remote_addr", r.RemoteAddr),
-            )
-        })
-    }
-}
-```
-
-### 7. Alerting Rules
+**One sentence:** Prometheus scrapes your `/metrics` every 15s and stores the history — then PromQL turns raw counters into rates, percentiles, and error ratios.
 
 ```yaml
-# prometheus/rules/alerts.yml
+# prometheus.yml
+scrape_configs:
+  - job_name: myapp
+    static_configs:
+      - targets: ["host.docker.internal:8080"]
+```
+
+```bash
+docker run -d --name prom -p 9090:9090 \
+  -v $PWD/prometheus.yml:/etc/prometheus/prometheus.yml prom/prometheus
+# open http://localhost:9090
+```
+
+The three PromQL spells that cover 80% of real life:
+
+```promql
+# requests per second, per path:
+sum(rate(myapp_http_requests_total[5m])) by (path)
+
+# error rate (fraction of 5xx):
+sum(rate(myapp_http_requests_total{status=~"5.."}[5m]))
+  / sum(rate(myapp_http_requests_total[5m]))
+
+# p95 latency:
+histogram_quantile(0.95,
+  sum(rate(myapp_request_duration_seconds_bucket[5m])) by (le))
+```
+
+**👐 Try it now:** Keep a curl loop hitting your flaky endpoint, then run all three queries in the Prometheus UI (use Graph view). Watch your ~10% error rate show up as an actual measured line.
+
+**🎯 Done when:** the error-rate query displays roughly the failure rate you coded in. You measured your own bug. On purpose. Like a professional.
+
+- [ ] Quest 3 complete
+
+---
+
+## Quest 4: Grafana ⏱️ ~25 min — the reward quest 🍬
+
+**One sentence:** Grafana points at Prometheus and turns your PromQL into dashboards you'll leave open on a second monitor just to feel things.
+
+```bash
+docker run -d --name grafana -p 3000:3000 grafana/grafana
+# open http://localhost:3000 (admin/admin)
+# Connections → Data sources → Prometheus → URL: http://host.docker.internal:9090
+```
+
+Build a dashboard with 4 panels, one per PromQL spell:
+1. **Request rate** by path (time series)
+2. **Error rate** (time series, red, threshold line at 5%)
+3. **p95 latency** (time series)
+4. **In-flight requests** (stat panel, big number)
+
+**👐 Try it now:** Build it, then perform for your dashboard: blast traffic with a loop and watch the rate climb; stop it and watch the decay. You are now the person in the movie hacking scene.
+
+**🎯 Done when:** you've got a dashboard you're a little proud of. Screenshot it. This is the visible artifact of the whole module.
+
+- [ ] Quest 4 complete
+
+---
+
+## Quest 5: Alerts ⏱️ ~20 min
+
+**One sentence:** Alert rules are PromQL + a threshold + a duration — "if error rate > 5% for 5 minutes, scream."
+
+```yaml
+# rules/alerts.yml
 groups:
   - name: application
     rules:
       - alert: HighErrorRate
         expr: |
-          sum(rate(http_requests_total{status=~"5.."}[5m])) /
-          sum(rate(http_requests_total[5m])) > 0.05
+          sum(rate(myapp_http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(myapp_http_requests_total[5m])) > 0.05
         for: 5m
         labels:
           severity: critical
         annotations:
-          summary: "High error rate detected"
-          description: "Error rate is {{ $value | humanizePercentage }}"
-
-      - alert: HighLatency
-        expr: |
-          histogram_quantile(0.95,
-            sum(rate(http_request_duration_seconds_bucket[5m])) by (le, path)
-          ) > 1
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "High latency on {{ $labels.path }}"
-          description: "P95 latency is {{ $value | humanizeDuration }}"
+          summary: "High error rate: {{ $value | humanizePercentage }}"
 
       - alert: ServiceDown
         expr: up == 0
@@ -547,240 +230,88 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Service {{ $labels.job }} is down"
-
-      - alert: HighMemoryUsage
-        expr: |
-          process_resident_memory_bytes / 1024 / 1024 > 500
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "High memory usage"
-          description: "Memory usage is {{ $value | humanize }}MB"
+          summary: "{{ $labels.job }} is down"
 ```
 
-### 8. Grafana Dashboard JSON
+The `for: 5m` is the wisdom part: one bad scrape shouldn't page a human at 3am. Sustained badness should.
+
+**👐 Try it now:** Wire the rules file into prometheus.yml (`rule_files: ["rules/*.yml"]`), restart, and check the Alerts tab. Crank your fake failure rate to 50%, wait, and watch the alert go from green → PENDING → FIRING. Then kill your app and watch ServiceDown fire too.
+
+**🎯 Done when:** you've seen FIRING in red and felt the tiny jolt of ops adrenaline.
+
+- [ ] Quest 5 complete
+
+---
+
+## Quest 6: Structured Logs ⏱️ ~15 min
+
+**One sentence:** `zap` logs key-value JSON instead of prose, so machines (and future-you at 2am) can filter by field instead of grepping vibes.
 
 ```go
-// Programmatically create Grafana dashboards
-import (
-    "encoding/json"
+import "go.uber.org/zap"
+
+logger, _ := zap.NewProduction()
+defer logger.Sync()
+
+logger.Info("request handled",
+    zap.String("method", "GET"),
+    zap.String("path", "/todos"),
+    zap.Int("status", 200),
+    zap.Duration("duration", elapsed),
 )
-
-type Dashboard struct {
-    Title  string  `json:"title"`
-    Panels []Panel `json:"panels"`
-}
-
-type Panel struct {
-    Title   string   `json:"title"`
-    Type    string   `json:"type"`
-    Targets []Target `json:"targets"`
-    GridPos GridPos  `json:"gridPos"`
-}
-
-type Target struct {
-    Expr   string `json:"expr"`
-    Legend string `json:"legendFormat"`
-}
-
-type GridPos struct {
-    H int `json:"h"`
-    W int `json:"w"`
-    X int `json:"x"`
-    Y int `json:"y"`
-}
-
-func createDashboard() *Dashboard {
-    return &Dashboard{
-        Title: "My Application Dashboard",
-        Panels: []Panel{
-            {
-                Title: "Request Rate",
-                Type:  "graph",
-                Targets: []Target{
-                    {
-                        Expr:   "sum(rate(http_requests_total[5m])) by (path)",
-                        Legend: "{{ path }}",
-                    },
-                },
-                GridPos: GridPos{H: 8, W: 12, X: 0, Y: 0},
-            },
-            {
-                Title: "Error Rate",
-                Type:  "graph",
-                Targets: []Target{
-                    {
-                        Expr:   `sum(rate(http_requests_total{status=~"5.."}[5m])) / sum(rate(http_requests_total[5m]))`,
-                        Legend: "error rate",
-                    },
-                },
-                GridPos: GridPos{H: 8, W: 12, X: 12, Y: 0},
-            },
-            {
-                Title: "Latency P95",
-                Type:  "graph",
-                Targets: []Target{
-                    {
-                        Expr:   "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))",
-                        Legend: "p95",
-                    },
-                },
-                GridPos: GridPos{H: 8, W: 12, X: 0, Y: 8},
-            },
-        },
-    }
-}
+// → {"level":"info","timestamp":"...","msg":"request handled","method":"GET",...}
 ```
 
----
+**👐 Try it now:** Swap the `log.Printf` calls in any old project for zap. Pipe the output through `| grep '"status":500'` — that's the whole pitch, experienced.
 
-## Hands-on Exercises
+**🎯 Done when:** your logs are JSON and you found a specific request in them with grep in one try.
 
-### Exercise 1: Basic Instrumentation
-Instrument a web service with:
-1. Request counter
-2. Request duration histogram
-3. Active connections gauge
-4. Error rate
-
-### Exercise 2: Custom Exporter
-Build an exporter for a service that:
-1. Fetches metrics from HTTP endpoint
-2. Exposes Prometheus metrics
-3. Handles errors gracefully
-4. Includes exporter health metrics
-
-### Exercise 3: Distributed Tracing
-Add tracing to a microservices app:
-1. Configure OpenTelemetry
-2. Add spans to handlers
-3. Propagate context
-4. View in Jaeger
-
-### Exercise 4: Alerting Setup
-Create alerting rules for:
-1. High error rate
-2. High latency
-3. Service down
-4. Resource exhaustion
-
-### Exercise 5: Dashboard Creation
-Build a Grafana dashboard with:
-1. Request rate graph
-2. Error rate panel
-3. Latency heatmap
-4. Resource usage gauges
+- [ ] Quest 6 complete
 
 ---
 
-## Mini-Projects
+## 🏗️ Boss Fight: Give Your URL Shortener Eyes ⏱️ ~90 min
 
-### Project 1: Full Observability Stack
-Set up complete observability.
+Take your Module 08 URL shortener (or any HTTP app you've built) and give it the full production observability treatment.
 
-**Requirements:**
-- Prometheus metrics
-- Jaeger tracing
-- Structured logging
-- Grafana dashboards
-- Alert rules
+**The spec:**
+1. Instrument it: request trio (Quest 2) + **one business metric** — `shortener_redirects_total{code=...}`... wait, no — code is high-cardinality! Make it `shortener_redirects_total` and feel good about catching that yourself
+2. A `shortener_cache_hits_total` / `misses_total` counter pair around the Redis layer — now cache effectiveness is a *graph*
+3. Prometheus scraping it, Grafana dashboard: traffic, error rate, p95, cache hit ratio (`hits / (hits+misses)`)
+4. One alert: error rate > 5% for 2m
+5. Structured logs with zap throughout
+6. Demo: traffic-generator script, dashboard on screen, break something on purpose, watch the alert fire, fix it, watch it resolve
 
-### Project 2: SLO Dashboard
-Create an SLO tracking system.
+**Session split:** ① instrument, ② Prometheus + dashboard, ③ alert + logs + the demo.
 
-**Requirements:**
-- Define SLIs
-- Calculate error budgets
-- Burn rate alerts
-- Historical tracking
-- Reports
+**🎯 Done when:** you can answer "is the cache even helping?" by *looking at a graph* instead of guessing. That's observability — the end of vibes-based debugging.
 
-### Project 3: Custom Metrics Aggregator
-Build a metrics aggregation service.
-
-**Requirements:**
-- Collect from multiple sources
-- Aggregate and transform
-- Push to Prometheus
-- Handle backpressure
-- Retry logic
-
-### Project 4: Anomaly Detector
-Create an anomaly detection system.
-
-**Requirements:**
-- Collect metrics
-- Baseline calculation
-- Anomaly detection
-- Alert generation
-- Dashboard visualization
+- [ ] 🏆 Boss down — **commit:** `git commit -am "Module 13: my apps have eyes now 📈"`
 
 ---
 
-## Resources
+## 🧪 Optional Side Quests
 
-### Official Documentation
-- [Prometheus Go Client](https://github.com/prometheus/client_golang)
-- [OpenTelemetry Go](https://opentelemetry.io/docs/go/)
-- [Zap Logger](https://github.com/uber-go/zap)
-
-### Tutorials
-- [Instrumenting Go Applications](https://prometheus.io/docs/guides/go-application/)
-- [OpenTelemetry Getting Started](https://opentelemetry.io/docs/go/getting-started/)
-
-### Books
-- "Prometheus: Up & Running" by Brian Brazil
-- "Distributed Tracing in Practice" by Austin Parker
+- **Custom exporter** (~45 min): a standalone binary that polls some third-party JSON status endpoint and re-exposes it as Prometheus metrics — this is a real product category (there are hundreds of `*_exporter` projects; now you can write one).
+- **OpenTelemetry tracing** (~60 min): spans + Jaeger. The third pillar. Worth a session if you loved this module.
+- **Operator metrics** (~20 min): your Module 12 operator already serves metrics on :8080 — controller-runtime instrumented it for free. Go look at `controller_runtime_reconcile_total`. Dashboard your own operator. Full circle.
 
 ---
 
-## Checklist
+## 😵 Overwhelmed? The minimum viable module
 
-### Prometheus
-- [ ] Counter metrics
-- [ ] Gauge metrics
-- [ ] Histogram metrics
-- [ ] Summary metrics
-- [ ] Custom labels
-- [ ] Custom collectors
-
-### HTTP Instrumentation
-- [ ] Request counting
-- [ ] Duration histograms
-- [ ] In-flight gauge
-- [ ] Error tracking
-
-### Exporters
-- [ ] Custom collector
-- [ ] External data fetch
-- [ ] Error handling
-- [ ] Health metrics
-
-### Tracing
-- [ ] OpenTelemetry setup
-- [ ] Span creation
-- [ ] Context propagation
-- [ ] Attributes
-- [ ] Error recording
-
-### Logging
-- [ ] Structured logging
-- [ ] Log levels
-- [ ] Request context
-- [ ] Correlation IDs
-
-### Alerting
-- [ ] Recording rules
-- [ ] Alert rules
-- [ ] Severity levels
-- [ ] Annotations
+Quests 1, 2, 3 + boss steps 1–3. Metrics + PromQL + one dashboard is the professional core; alerting and logging refine it later.
 
 ---
 
-## Next Steps
+## 📚 If you want more
 
-Once you've completed this module, move on to:
+- [Instrumenting Go apps](https://prometheus.io/docs/guides/go-application/) — official, short
+- 📖 "Prometheus: Up & Running" — Brian Brazil, the reference
+- [Awesome Prometheus alerts](https://samber.github.io/awesome-prometheus-alerts/) — battle-tested rule library to steal from
 
-**[14-terraform-pulumi](../14-terraform-pulumi/)** - Infrastructure as Code with Go providers.
+---
+
+## ➡️ Next up
+
+**[14-terraform-pulumi](../14-terraform-pulumi/)** — Infrastructure as Code from the inside: write your own Terraform provider. Deep magic, but you've got the spellbook now.

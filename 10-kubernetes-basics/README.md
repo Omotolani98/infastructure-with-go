@@ -1,734 +1,329 @@
-# Module 10: Kubernetes Basics
+# Module 10: Kubernetes Basics ☸️
 
-## Overview
+> **The pitch:** Welcome to the big leagues — except here's the plot twist: **you already know almost everything in this module.** Kubernetes is etcd (Module 08) + watch loops (Module 08) + container lifecycles (Module 09) + health checks (Module 09) + an HTTP API (Module 06). Today those puzzle pieces snap together, and your Go code starts commanding a real cluster.
 
-This module introduces Kubernetes programming with Go. You'll learn the Kubernetes architecture, how to interact with the API using client-go, and understand the resource model. This foundation is essential for building controllers and operators.
+**⏱️ Total: ~6–7 hours in 20–30 min quests.**
 
-**Why this matters for Infrastructure Engineering:**
-- Kubernetes is the standard for container orchestration
-- Most cloud-native tools integrate with Kubernetes
-- Understanding the API enables powerful automation
-- Foundation for building controllers and operators
+**You need:** Modules 01–03, 06, 09. Plus a local cluster — [kind](https://kind.sigs.k8s.io/) is perfect: `go install sigs.k8s.io/kind@latest && kind create cluster` (~2 min). And `kubectl`.
 
 ---
 
-## Prerequisites
+## 🚀 Quick Win (7 minutes — your Go code talks to a real cluster)
 
-- Completed modules 01-09
-- Kubernetes cluster access (minikube, kind, or cloud)
-- kubectl installed and configured
-- Basic Kubernetes concepts (pods, deployments, services)
+```bash
+kind create cluster 2>/dev/null; # no-op if you already have one
+mkdir -p ~/go-quests/10 && cd ~/go-quests/10
+go mod init quests/10
+go get k8s.io/client-go@latest
+cat << 'EOF' > main.go
+package main
 
----
-
-## Learning Objectives
-
-By the end of this module, you will be able to:
-
-- [ ] Understand Kubernetes architecture
-- [ ] Use client-go to interact with the API
-- [ ] Perform CRUD operations on resources
-- [ ] Use informers for efficient watching
-- [ ] Work with dynamic clients
-- [ ] Handle authentication and contexts
-
----
-
-## Key Concepts
-
-### 1. Kubernetes Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                        Control Plane                            │
-├─────────────────┬─────────────────┬─────────────────┬──────────┤
-│  API Server     │  etcd           │  Controller     │ Scheduler│
-│                 │                 │  Manager        │          │
-│  - REST API     │  - State store  │  - Controllers  │  - Pod   │
-│  - Auth         │  - Consistent   │  - Reconcile    │  placement│
-│  - Admission    │  - Distributed  │    loops        │          │
-└────────┬────────┴─────────────────┴─────────────────┴──────────┘
-         │
-         │ API
-         ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                         Worker Nodes                            │
-├─────────────────────────┬───────────────────────────────────────┤
-│  kubelet                │  Container Runtime                    │
-│  - Pod lifecycle        │  - containerd/docker                  │
-│  - Health checks        │  - Run containers                     │
-├─────────────────────────┼───────────────────────────────────────┤
-│  kube-proxy             │  Pods                                 │
-│  - Network rules        │  - Your applications                  │
-│  - Service routing      │  - Sidecar containers                 │
-└─────────────────────────┴───────────────────────────────────────┘
-```
-
-### 2. Setting Up client-go
-
-```go
 import (
     "context"
-    "flag"
+    "fmt"
+    "log"
     "path/filepath"
 
+    metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
     "k8s.io/client-go/kubernetes"
-    "k8s.io/client-go/rest"
     "k8s.io/client-go/tools/clientcmd"
     "k8s.io/client-go/util/homedir"
 )
 
-// In-cluster configuration (for pods running in Kubernetes)
-func getInClusterClient() (*kubernetes.Clientset, error) {
-    config, err := rest.InClusterConfig()
-    if err != nil {
-        return nil, err
-    }
-    return kubernetes.NewForConfig(config)
-}
-
-// Out-of-cluster configuration (for local development)
-func getLocalClient() (*kubernetes.Clientset, error) {
-    var kubeconfig string
-    if home := homedir.HomeDir(); home != "" {
-        kubeconfig = filepath.Join(home, ".kube", "config")
-    }
-
+func main() {
+    kubeconfig := filepath.Join(homedir.HomeDir(), ".kube", "config")
     config, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
     if err != nil {
-        return nil, err
+        log.Fatal(err)
+    }
+    clientset, err := kubernetes.NewForConfig(config)
+    if err != nil {
+        log.Fatal(err)
     }
 
-    return kubernetes.NewForConfig(config)
-}
-
-// Combined approach
-func getClient() (*kubernetes.Clientset, error) {
-    // Try in-cluster first
-    config, err := rest.InClusterConfig()
+    pods, err := clientset.CoreV1().Pods("").List(context.Background(), metav1.ListOptions{})
     if err != nil {
-        // Fall back to kubeconfig
-        kubeconfig := filepath.Join(homedir.HomeDir(), ".kube", "config")
-        config, err = clientcmd.BuildConfigFromFlags("", kubeconfig)
-        if err != nil {
-            return nil, err
+        log.Fatal(err)
+    }
+    fmt.Printf("☸️  the cluster has %d pods:\n", len(pods.Items))
+    for _, p := range pods.Items {
+        fmt.Printf("  %s/%s — %s\n", p.Namespace, p.Name, p.Status.Phase)
+    }
+}
+EOF
+go run main.go
+```
+
+Those are *real pods* in a *real cluster*, enumerated by *your code*. That's `kubectl get pods -A`, and you just wrote it. ✅
+
+> 🔁 **Back after a break?** `kind create cluster` if needed, run the pod lister, next unticked box.
+
+---
+
+## 🗺️ Quest Map
+
+| Quest | Time | You get |
+|-------|------|---------|
+| 1. The mental model | ~15 min | Why K8s is "just" a database + control loops |
+| 2. Pods CRUD | ~30 min | Create/inspect/delete pods from Go |
+| 3. Deployments | ~30 min | The resource you'll touch most in real life |
+| 4. Watch 🌟 | ~20 min | The live feed — K8s' beating heart |
+| 5. Informers | ~30 min | Watch, industrial grade (controllers eat these) |
+| 6. ConfigMaps, Services, RBAC | ~25 min | The supporting cast |
+| 🏗️ Boss fight | ~2 hrs | `kubectl-lite`, your own kubectl |
+
+---
+
+## Quest 1: The Mental Model ⏱️ ~15 min (reading quest — but it rewires your brain)
+
+**One sentence:** Kubernetes is a database of "desired state" (etcd) plus a swarm of loops that make reality match it — nothing more.
+
+```
+       YOU: "I want 3 nginx replicas"        (kubectl apply / your Go code)
+        │
+        ▼
+ ┌─────────────┐     stores it in      ┌────────┐
+ │ API Server   │ ───────────────────▶ │  etcd  │   ← Module 08 Quest 5!
+ └─────────────┘                       └────────┘
+        ▲ watch                            
+        │ "something changed!"              
+ ┌──────┴────────────┐   ┌───────────┐   ┌─────────┐
+ │ Controller Manager │   │ Scheduler │   │ kubelet  │ ← runs containers (Module 09!)
+ │ "3 wanted, 2 exist │   │ "put pod  │   │ on each  │
+ │  → make 1 more"    │   │  on node2"│   │ node     │
+ └───────────────────┘   └───────────┘   └─────────┘
+```
+
+Everything — *everything* — is: write desired state to the database, and some loop somewhere notices and fixes reality. `kubectl` is just an HTTP client for the API server. So is client-go. So is the thing you're building this module.
+
+**👐 Try it now:** Run `kubectl get pod -v=8 -A 2>&1 | grep GET` and see kubectl's actual HTTP requests. It's been a REST API all along. You've built REST clients since Module 06.
+
+**🎯 Done when:** you can finish this sentence without looking: "A controller is a loop that compares ___ state with ___ state and ___." (desired / actual / fixes the difference)
+
+- [ ] Quest 1 complete
+
+---
+
+## Quest 2: Pods CRUD ⏱️ ~30 min
+
+**One sentence:** Every resource follows the same client-go grammar — `clientset.<Group>().<Resource>(namespace).<Verb>(...)` — learn it once, use it for everything.
+
+```go
+// The grammar in action:
+pods, err := clientset.CoreV1().Pods("default").List(ctx, metav1.ListOptions{})
+pod, err  := clientset.CoreV1().Pods("default").Get(ctx, "my-pod", metav1.GetOptions{})
+err        = clientset.CoreV1().Pods("default").Delete(ctx, "my-pod", metav1.DeleteOptions{})
+
+// Filter by label — how EVERYTHING finds everything in K8s:
+pods, err = clientset.CoreV1().Pods("default").List(ctx, metav1.ListOptions{
+    LabelSelector: "app=nginx",
+})
+
+// Creating a pod = building the struct (Module 02 embedding, at scale):
+pod := &corev1.Pod{
+    ObjectMeta: metav1.ObjectMeta{
+        Name:   "hello-pod",
+        Labels: map[string]string{"app": "hello"},
+    },
+    Spec: corev1.PodSpec{
+        Containers: []corev1.Container{{
+            Name:  "web",
+            Image: "nginx:latest",
+        }},
+    },
+}
+created, err := clientset.CoreV1().Pods("default").Create(ctx, pod, metav1.CreateOptions{})
+```
+
+Fun recognition moment: `ObjectMeta` embedded in every resource? You *predicted* this design in Module 02 Quest 5 with your `Metadata` struct.
+
+**👐 Try it now:** Create `hello-pod` from Go, verify with `kubectl get pods`, inspect its `Status.Phase` from Go until it's `Running`, then delete it from Go and watch it vanish from kubectl.
+
+**🎯 Done when:** a pod is born and dies entirely at your program's command, and kubectl confirms your version of events.
+
+- [ ] Quest 2 complete
+
+---
+
+## Quest 3: Deployments ⏱️ ~30 min
+
+**One sentence:** A Deployment is "keep N copies of this pod template alive" — the single most-used resource in Kubernetes, and scaling it is just editing a number.
+
+```go
+replicas := int32(3)
+deployment := &appsv1.Deployment{
+    ObjectMeta: metav1.ObjectMeta{Name: "web"},
+    Spec: appsv1.DeploymentSpec{
+        Replicas: &replicas,                 // pointer! so "unset" ≠ "zero" (Module 01 Quest 5!)
+        Selector: &metav1.LabelSelector{
+            MatchLabels: map[string]string{"app": "web"},
+        },
+        Template: corev1.PodTemplateSpec{     // the pod recipe to stamp out
+            ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "web"}},
+            Spec: corev1.PodSpec{
+                Containers: []corev1.Container{{Name: "web", Image: "nginx:1.25"}},
+            },
+        },
+    },
+}
+clientset.AppsV1().Deployments("default").Create(ctx, deployment, metav1.CreateOptions{})
+
+// Scaling = get, change the number, update:
+d, _ := clientset.AppsV1().Deployments("default").Get(ctx, "web", metav1.GetOptions{})
+five := int32(5)
+d.Spec.Replicas = &five
+clientset.AppsV1().Deployments("default").Update(ctx, d, metav1.UpdateOptions{})
+```
+
+**👐 Try it now:** Create the deployment from Go, then write `scale.go` that takes a number as an arg. Run `kubectl get pods -w` in a second terminal and scale 3 → 5 → 1 from Go. Watching pods materialize and vaporize on your command is the best demo in this whole curriculum.
+
+**🎯 Done when:** you've puppeteered pod counts from your own program while watching it live.
+
+- [ ] Quest 3 complete
+
+---
+
+## Quest 4: Watch 🌟 ⏱️ ~20 min
+
+**One sentence:** `.Watch()` gives you a channel of ADDED/MODIFIED/DELETED events — the exact mechanism every controller in the K8s universe is built on.
+
+```go
+watcher, err := clientset.CoreV1().Pods("default").Watch(ctx, metav1.ListOptions{})
+if err != nil { return err }
+defer watcher.Stop()
+
+for event := range watcher.ResultChan() {
+    pod := event.Object.(*corev1.Pod)          // type assertion — Module 02!
+    fmt.Printf("🔔 %s: %s (%s)\n", event.Type, pod.Name, pod.Status.Phase)
+}
+```
+
+Déjà vu? It should be triple: this is etcd watch (Module 08) + Docker events (Module 09) + a Go channel (Module 03). Same idea, biggest stage.
+
+**👐 Try it now:** Run the watcher, then in another terminal `kubectl run test --image=nginx` and `kubectl delete pod test`. Watch ADDED → MODIFIED (Pending) → MODIFIED (Running) → DELETED scroll by. That's a pod's whole biography, live.
+
+**🎯 Done when:** you can watch a pod's phase transitions in real time and it feels normal, even mundane. (It's not — you're watching a distributed system think.)
+
+- [ ] Quest 4 complete 🌟
+
+---
+
+## Quest 5: Informers ⏱️ ~30 min
+
+**One sentence:** An informer is Watch with a local cache and reconnect logic — you read from memory instead of hammering the API server, which is why every real controller uses them.
+
+```go
+factory := informers.NewSharedInformerFactory(clientset, 10*time.Minute)
+podInformer := factory.Core().V1().Pods().Informer()
+
+podInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+    AddFunc: func(obj interface{}) {
+        pod := obj.(*corev1.Pod)
+        fmt.Printf("➕ %s/%s\n", pod.Namespace, pod.Name)
+    },
+    UpdateFunc: func(oldObj, newObj interface{}) {
+        oldPod, newPod := oldObj.(*corev1.Pod), newObj.(*corev1.Pod)
+        if oldPod.Status.Phase != newPod.Status.Phase {
+            fmt.Printf("🔄 %s: %s → %s\n", newPod.Name, oldPod.Status.Phase, newPod.Status.Phase)
         }
-    }
+    },
+    DeleteFunc: func(obj interface{}) {
+        fmt.Printf("➖ %s\n", obj.(*corev1.Pod).Name)
+    },
+})
 
-    return kubernetes.NewForConfig(config)
-}
+stopCh := make(chan struct{})
+factory.Start(stopCh)
+cache.WaitForCacheSync(stopCh, podInformer.HasSynced)
 
-// With specific context
-func getClientWithContext(contextName string) (*kubernetes.Clientset, error) {
-    kubeconfig := filepath.Join(homedir.HomeDir(), ".kube", "config")
-
-    config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
-        &clientcmd.ClientConfigLoadingRules{ExplicitPath: kubeconfig},
-        &clientcmd.ConfigOverrides{CurrentContext: contextName},
-    ).ClientConfig()
-
-    if err != nil {
-        return nil, err
-    }
-
-    return kubernetes.NewForConfig(config)
-}
+// Reads now come from the local cache — free and instant:
+podLister := factory.Core().V1().Pods().Lister()
+pods, _ := podLister.Pods("default").List(labels.Everything())
 ```
 
-### 3. Working with Pods
+**👐 Try it now:** Port your Quest 4 watcher to an informer. Notice the startup burst of Add events — that's the cache syncing (a full "here's the current world" download before the live feed starts).
 
-```go
-import (
-    corev1 "k8s.io/api/core/v1"
-    metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-)
+**🎯 Done when:** you can explain the difference in one line: watch = raw event stream; informer = event stream + synced local cache + resilience. Module 11 builds directly on this.
 
-// List pods
-func listPods(ctx context.Context, clientset *kubernetes.Clientset, namespace string) (*corev1.PodList, error) {
-    return clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{})
-}
-
-// List with label selector
-func listPodsByLabel(ctx context.Context, clientset *kubernetes.Clientset, namespace, labelSelector string) (*corev1.PodList, error) {
-    return clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
-        LabelSelector: labelSelector, // e.g., "app=nginx"
-    })
-}
-
-// Get single pod
-func getPod(ctx context.Context, clientset *kubernetes.Clientset, namespace, name string) (*corev1.Pod, error) {
-    return clientset.CoreV1().Pods(namespace).Get(ctx, name, metav1.GetOptions{})
-}
-
-// Create pod
-func createPod(ctx context.Context, clientset *kubernetes.Clientset, namespace string) (*corev1.Pod, error) {
-    pod := &corev1.Pod{
-        ObjectMeta: metav1.ObjectMeta{
-            Name:      "nginx-pod",
-            Namespace: namespace,
-            Labels: map[string]string{
-                "app": "nginx",
-            },
-        },
-        Spec: corev1.PodSpec{
-            Containers: []corev1.Container{
-                {
-                    Name:  "nginx",
-                    Image: "nginx:latest",
-                    Ports: []corev1.ContainerPort{
-                        {ContainerPort: 80},
-                    },
-                },
-            },
-        },
-    }
-
-    return clientset.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{})
-}
-
-// Update pod
-func updatePodLabels(ctx context.Context, clientset *kubernetes.Clientset, namespace, name string, labels map[string]string) (*corev1.Pod, error) {
-    pod, err := clientset.CoreV1().Pods(namespace).Get(ctx, name, metav1.GetOptions{})
-    if err != nil {
-        return nil, err
-    }
-
-    pod.Labels = labels
-    return clientset.CoreV1().Pods(namespace).Update(ctx, pod, metav1.UpdateOptions{})
-}
-
-// Delete pod
-func deletePod(ctx context.Context, clientset *kubernetes.Clientset, namespace, name string) error {
-    return clientset.CoreV1().Pods(namespace).Delete(ctx, name, metav1.DeleteOptions{})
-}
-
-// Watch pods
-func watchPods(ctx context.Context, clientset *kubernetes.Clientset, namespace string) error {
-    watcher, err := clientset.CoreV1().Pods(namespace).Watch(ctx, metav1.ListOptions{})
-    if err != nil {
-        return err
-    }
-    defer watcher.Stop()
-
-    for event := range watcher.ResultChan() {
-        pod := event.Object.(*corev1.Pod)
-        fmt.Printf("Event: %s Pod: %s Status: %s\n",
-            event.Type, pod.Name, pod.Status.Phase)
-    }
-
-    return nil
-}
-```
-
-### 4. Working with Deployments
-
-```go
-import (
-    appsv1 "k8s.io/api/apps/v1"
-    corev1 "k8s.io/api/core/v1"
-    metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-)
-
-// Create deployment
-func createDeployment(ctx context.Context, clientset *kubernetes.Clientset, namespace string) (*appsv1.Deployment, error) {
-    replicas := int32(3)
-
-    deployment := &appsv1.Deployment{
-        ObjectMeta: metav1.ObjectMeta{
-            Name:      "nginx-deployment",
-            Namespace: namespace,
-        },
-        Spec: appsv1.DeploymentSpec{
-            Replicas: &replicas,
-            Selector: &metav1.LabelSelector{
-                MatchLabels: map[string]string{
-                    "app": "nginx",
-                },
-            },
-            Template: corev1.PodTemplateSpec{
-                ObjectMeta: metav1.ObjectMeta{
-                    Labels: map[string]string{
-                        "app": "nginx",
-                    },
-                },
-                Spec: corev1.PodSpec{
-                    Containers: []corev1.Container{
-                        {
-                            Name:  "nginx",
-                            Image: "nginx:1.21",
-                            Ports: []corev1.ContainerPort{
-                                {ContainerPort: 80},
-                            },
-                            Resources: corev1.ResourceRequirements{
-                                Requests: corev1.ResourceList{
-                                    corev1.ResourceCPU:    resource.MustParse("100m"),
-                                    corev1.ResourceMemory: resource.MustParse("128Mi"),
-                                },
-                                Limits: corev1.ResourceList{
-                                    corev1.ResourceCPU:    resource.MustParse("200m"),
-                                    corev1.ResourceMemory: resource.MustParse("256Mi"),
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    }
-
-    return clientset.AppsV1().Deployments(namespace).Create(ctx, deployment, metav1.CreateOptions{})
-}
-
-// Scale deployment
-func scaleDeployment(ctx context.Context, clientset *kubernetes.Clientset, namespace, name string, replicas int32) (*appsv1.Deployment, error) {
-    deployment, err := clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
-    if err != nil {
-        return nil, err
-    }
-
-    deployment.Spec.Replicas = &replicas
-    return clientset.AppsV1().Deployments(namespace).Update(ctx, deployment, metav1.UpdateOptions{})
-}
-
-// Update deployment image
-func updateDeploymentImage(ctx context.Context, clientset *kubernetes.Clientset, namespace, name, containerName, image string) (*appsv1.Deployment, error) {
-    deployment, err := clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
-    if err != nil {
-        return nil, err
-    }
-
-    for i := range deployment.Spec.Template.Spec.Containers {
-        if deployment.Spec.Template.Spec.Containers[i].Name == containerName {
-            deployment.Spec.Template.Spec.Containers[i].Image = image
-            break
-        }
-    }
-
-    return clientset.AppsV1().Deployments(namespace).Update(ctx, deployment, metav1.UpdateOptions{})
-}
-
-// Get deployment status
-func getDeploymentStatus(ctx context.Context, clientset *kubernetes.Clientset, namespace, name string) error {
-    deployment, err := clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
-    if err != nil {
-        return err
-    }
-
-    fmt.Printf("Deployment: %s\n", deployment.Name)
-    fmt.Printf("Replicas: %d/%d\n", deployment.Status.ReadyReplicas, *deployment.Spec.Replicas)
-    fmt.Printf("Available: %d\n", deployment.Status.AvailableReplicas)
-    fmt.Printf("Updated: %d\n", deployment.Status.UpdatedReplicas)
-
-    for _, condition := range deployment.Status.Conditions {
-        fmt.Printf("Condition: %s = %s\n", condition.Type, condition.Status)
-    }
-
-    return nil
-}
-```
-
-### 5. Services and ConfigMaps
-
-```go
-// Create service
-func createService(ctx context.Context, clientset *kubernetes.Clientset, namespace string) (*corev1.Service, error) {
-    service := &corev1.Service{
-        ObjectMeta: metav1.ObjectMeta{
-            Name:      "nginx-service",
-            Namespace: namespace,
-        },
-        Spec: corev1.ServiceSpec{
-            Selector: map[string]string{
-                "app": "nginx",
-            },
-            Ports: []corev1.ServicePort{
-                {
-                    Port:       80,
-                    TargetPort: intstr.FromInt(80),
-                },
-            },
-            Type: corev1.ServiceTypeClusterIP,
-        },
-    }
-
-    return clientset.CoreV1().Services(namespace).Create(ctx, service, metav1.CreateOptions{})
-}
-
-// Create ConfigMap
-func createConfigMap(ctx context.Context, clientset *kubernetes.Clientset, namespace string) (*corev1.ConfigMap, error) {
-    configMap := &corev1.ConfigMap{
-        ObjectMeta: metav1.ObjectMeta{
-            Name:      "app-config",
-            Namespace: namespace,
-        },
-        Data: map[string]string{
-            "config.yaml": `
-database:
-  host: localhost
-  port: 5432
-logging:
-  level: info
-`,
-        },
-    }
-
-    return clientset.CoreV1().ConfigMaps(namespace).Create(ctx, configMap, metav1.CreateOptions{})
-}
-
-// Create Secret
-func createSecret(ctx context.Context, clientset *kubernetes.Clientset, namespace string) (*corev1.Secret, error) {
-    secret := &corev1.Secret{
-        ObjectMeta: metav1.ObjectMeta{
-            Name:      "app-secret",
-            Namespace: namespace,
-        },
-        Type: corev1.SecretTypeOpaque,
-        StringData: map[string]string{
-            "username": "admin",
-            "password": "secretpassword",
-        },
-    }
-
-    return clientset.CoreV1().Secrets(namespace).Create(ctx, secret, metav1.CreateOptions{})
-}
-```
-
-### 6. Informers
-
-```go
-import (
-    "k8s.io/client-go/informers"
-    "k8s.io/client-go/tools/cache"
-)
-
-func useInformers(clientset *kubernetes.Clientset) {
-    // Create shared informer factory
-    factory := informers.NewSharedInformerFactory(clientset, time.Minute*10)
-
-    // Get pod informer
-    podInformer := factory.Core().V1().Pods().Informer()
-
-    // Add event handlers
-    podInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-        AddFunc: func(obj interface{}) {
-            pod := obj.(*corev1.Pod)
-            fmt.Printf("Pod added: %s/%s\n", pod.Namespace, pod.Name)
-        },
-        UpdateFunc: func(oldObj, newObj interface{}) {
-            oldPod := oldObj.(*corev1.Pod)
-            newPod := newObj.(*corev1.Pod)
-            fmt.Printf("Pod updated: %s/%s (old phase: %s, new phase: %s)\n",
-                newPod.Namespace, newPod.Name, oldPod.Status.Phase, newPod.Status.Phase)
-        },
-        DeleteFunc: func(obj interface{}) {
-            pod := obj.(*corev1.Pod)
-            fmt.Printf("Pod deleted: %s/%s\n", pod.Namespace, pod.Name)
-        },
-    })
-
-    // Start informers
-    stopCh := make(chan struct{})
-    factory.Start(stopCh)
-
-    // Wait for cache sync
-    if !cache.WaitForCacheSync(stopCh, podInformer.HasSynced) {
-        fmt.Println("Failed to sync")
-        return
-    }
-
-    // Use the lister (read from cache, not API)
-    podLister := factory.Core().V1().Pods().Lister()
-    pods, _ := podLister.Pods("default").List(labels.Everything())
-    for _, pod := range pods {
-        fmt.Printf("Pod from cache: %s\n", pod.Name)
-    }
-
-    // Keep running
-    <-stopCh
-}
-```
-
-### 7. Dynamic Client
-
-```go
-import (
-    "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-    "k8s.io/apimachinery/pkg/runtime/schema"
-    "k8s.io/client-go/dynamic"
-)
-
-func useDynamicClient(config *rest.Config) error {
-    dynamicClient, err := dynamic.NewForConfig(config)
-    if err != nil {
-        return err
-    }
-
-    // Define the resource we want to work with
-    gvr := schema.GroupVersionResource{
-        Group:    "apps",
-        Version:  "v1",
-        Resource: "deployments",
-    }
-
-    // List deployments
-    list, err := dynamicClient.Resource(gvr).Namespace("default").List(ctx, metav1.ListOptions{})
-    if err != nil {
-        return err
-    }
-
-    for _, item := range list.Items {
-        name, _, _ := unstructured.NestedString(item.Object, "metadata", "name")
-        replicas, _, _ := unstructured.NestedInt64(item.Object, "spec", "replicas")
-        fmt.Printf("Deployment: %s, Replicas: %d\n", name, replicas)
-    }
-
-    // Create unstructured resource
-    deployment := &unstructured.Unstructured{
-        Object: map[string]interface{}{
-            "apiVersion": "apps/v1",
-            "kind":       "Deployment",
-            "metadata": map[string]interface{}{
-                "name": "dynamic-deployment",
-            },
-            "spec": map[string]interface{}{
-                "replicas": 1,
-                "selector": map[string]interface{}{
-                    "matchLabels": map[string]interface{}{
-                        "app": "dynamic",
-                    },
-                },
-                "template": map[string]interface{}{
-                    "metadata": map[string]interface{}{
-                        "labels": map[string]interface{}{
-                            "app": "dynamic",
-                        },
-                    },
-                    "spec": map[string]interface{}{
-                        "containers": []interface{}{
-                            map[string]interface{}{
-                                "name":  "nginx",
-                                "image": "nginx:latest",
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    }
-
-    _, err = dynamicClient.Resource(gvr).Namespace("default").Create(ctx, deployment, metav1.CreateOptions{})
-    return err
-}
-```
-
-### 8. Namespaces and RBAC
-
-```go
-// Create namespace
-func createNamespace(ctx context.Context, clientset *kubernetes.Clientset, name string) (*corev1.Namespace, error) {
-    namespace := &corev1.Namespace{
-        ObjectMeta: metav1.ObjectMeta{
-            Name: name,
-            Labels: map[string]string{
-                "environment": "development",
-            },
-        },
-    }
-
-    return clientset.CoreV1().Namespaces().Create(ctx, namespace, metav1.CreateOptions{})
-}
-
-// Create ServiceAccount
-func createServiceAccount(ctx context.Context, clientset *kubernetes.Clientset, namespace, name string) (*corev1.ServiceAccount, error) {
-    sa := &corev1.ServiceAccount{
-        ObjectMeta: metav1.ObjectMeta{
-            Name:      name,
-            Namespace: namespace,
-        },
-    }
-
-    return clientset.CoreV1().ServiceAccounts(namespace).Create(ctx, sa, metav1.CreateOptions{})
-}
-
-// Create Role
-func createRole(ctx context.Context, clientset *kubernetes.Clientset, namespace string) (*rbacv1.Role, error) {
-    role := &rbacv1.Role{
-        ObjectMeta: metav1.ObjectMeta{
-            Name:      "pod-reader",
-            Namespace: namespace,
-        },
-        Rules: []rbacv1.PolicyRule{
-            {
-                APIGroups: []string{""},
-                Resources: []string{"pods"},
-                Verbs:     []string{"get", "list", "watch"},
-            },
-        },
-    }
-
-    return clientset.RbacV1().Roles(namespace).Create(ctx, role, metav1.CreateOptions{})
-}
-
-// Create RoleBinding
-func createRoleBinding(ctx context.Context, clientset *kubernetes.Clientset, namespace, roleName, saName string) (*rbacv1.RoleBinding, error) {
-    binding := &rbacv1.RoleBinding{
-        ObjectMeta: metav1.ObjectMeta{
-            Name:      "read-pods",
-            Namespace: namespace,
-        },
-        RoleRef: rbacv1.RoleRef{
-            APIGroup: "rbac.authorization.k8s.io",
-            Kind:     "Role",
-            Name:     roleName,
-        },
-        Subjects: []rbacv1.Subject{
-            {
-                Kind:      "ServiceAccount",
-                Name:      saName,
-                Namespace: namespace,
-            },
-        },
-    }
-
-    return clientset.RbacV1().RoleBindings(namespace).Create(ctx, binding, metav1.CreateOptions{})
-}
-```
+- [ ] Quest 5 complete
 
 ---
 
-## Hands-on Exercises
+## Quest 6: The Supporting Cast ⏱️ ~25 min
 
-### Exercise 1: Cluster Explorer
-Build a CLI that:
-1. Lists all namespaces
-2. Lists pods in a namespace
-3. Shows pod details
-4. Gets pod logs
+**One sentence:** ConfigMaps carry config, Services give pods a stable address, and RBAC decides who may do what — all just more structs through the same grammar.
 
-### Exercise 2: Deployment Manager
-Create a tool that:
-1. Creates deployments
-2. Scales deployments
-3. Updates images
-4. Watches rollout status
+```go
+// ConfigMap — config data as a resource:
+configMap := &corev1.ConfigMap{
+    ObjectMeta: metav1.ObjectMeta{Name: "app-config"},
+    Data: map[string]string{"LOG_LEVEL": "debug", "PORT": "8080"},
+}
+clientset.CoreV1().ConfigMaps("default").Create(ctx, configMap, metav1.CreateOptions{})
 
-### Exercise 3: Resource Monitor
-Build a monitoring tool:
-1. Watch all pods
-2. Track status changes
-3. Alert on failures
-4. Show resource usage
+// Service — a stable name + load balancer over pods matching labels:
+service := &corev1.Service{
+    ObjectMeta: metav1.ObjectMeta{Name: "web-svc"},
+    Spec: corev1.ServiceSpec{
+        Selector: map[string]string{"app": "web"},       // finds your Quest 3 pods
+        Ports:    []corev1.ServicePort{{Port: 80, TargetPort: intstr.FromInt(80)}},
+    },
+}
 
-### Exercise 4: Config Manager
-Create a config management tool:
-1. Create ConfigMaps from files
-2. Update ConfigMaps
-3. Create Secrets
-4. Apply to deployments
+// RBAC (skim, revisit in Module 12): a Role lists allowed verbs on resources;
+// a RoleBinding grants it to a ServiceAccount. "pod-reader can get/list/watch pods."
+```
 
-### Exercise 5: Namespace Manager
-Build namespace automation:
-1. Create namespaces with defaults
-2. Apply resource quotas
-3. Set up RBAC
-4. Clean up old namespaces
+**👐 Try it now:** Create the ConfigMap and Service from Go. Then `kubectl port-forward svc/web-svc 8081:80` and open localhost:8081 — nginx, served through *your* Service over *your* Deployment.
+
+**🎯 Done when:** the browser hits nginx through the Service you created programmatically.
+
+- [ ] Quest 6 complete
 
 ---
 
-## Mini-Projects
+## 🏗️ Boss Fight: kubectl-lite ⏱️ ~2 hrs (Module 05 + Module 10 = this)
 
-### Project 1: kubectl Lite
-Build a simplified kubectl.
+Build your own kubectl. You already have the CLI skeleton skills (Module 05) and now the cluster skills — this boss is the crossover episode.
 
-**Requirements:**
-- get, create, delete commands
-- Multiple resource types
-- YAML/JSON output
-- Watch mode
-- Context switching
+**The spec:**
+1. `kl get pods [-n namespace]` — table output: NAME, STATUS, AGE (tabwriter!)
+2. `kl get deployments` — NAME, READY (`2/3` style from Status), AGE
+3. `kl scale deployment web --replicas=5`
+4. `kl delete pod <name>` 
+5. `kl watch pods` — live event feed (Quest 4)
+6. `-o json|yaml` on the get commands (Module 05 Quest 4 code, nearly verbatim)
 
-### Project 2: Pod Debugger
-Create a debugging tool.
+**Session split:** ① `get pods` table, ② deployments + scale, ③ delete + watch, ④ output formats + polish.
 
-**Requirements:**
-- Interactive shell into pods
-- Port forwarding
-- Log streaming
-- Resource inspection
-- Event history
+**🎯 Done when:** you can administer your kind cluster for a whole session without touching real kubectl. Take the screenshot. Update the resume.
 
-### Project 3: Deployment Dashboard
-Build a deployment dashboard.
-
-**Requirements:**
-- List all deployments
-- Show health status
-- Rollback capability
-- Scale controls
-- Real-time updates
-
-### Project 4: Resource Reporter
-Create a resource usage reporter.
-
-**Requirements:**
-- Collect pod metrics
-- Namespace summaries
-- Resource quotas
-- Cost estimation
-- Export to CSV/JSON
+- [ ] 🏆 Boss down — **commit:** `git commit -am "Module 10: wrote my own kubectl ☸️😤"`
 
 ---
 
-## Resources
+## 🧪 Optional Side Quests
 
-### Official Documentation
-- [client-go](https://github.com/kubernetes/client-go)
-- [API Reference](https://kubernetes.io/docs/reference/kubernetes-api/)
-- [API Conventions](https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md)
-
-### Tutorials
-- [client-go Examples](https://github.com/kubernetes/client-go/tree/master/examples)
-- [Programming Kubernetes](https://programming-kubernetes.info/)
-
-### Books
-- "Programming Kubernetes" by Hausenblas & Schimanski
-- "Kubernetes Patterns" by Ibryam & Huss
+- **Pod doctor** (~40 min): list pods that are NOT Running/Succeeded, print their container statuses and last events — a one-shot cluster health report.
+- **Namespace janitor** (~30 min): delete namespaces labeled `temp=true` older than 1 hour. Careful with the pointy end.
+- **Dynamic client detour** (~30 min): list deployments via `dynamic.NewForConfig` and `unstructured` maps — the "no types, just JSON" client you'll appreciate in Module 12 when CRDs appear.
 
 ---
 
-## Checklist
+## 😵 Overwhelmed? The minimum viable module
 
-### Client Setup
-- [ ] In-cluster config
-- [ ] Out-of-cluster config
-- [ ] Context switching
-- [ ] Authentication
-
-### Core Resources
-- [ ] Pods CRUD
-- [ ] Deployments CRUD
-- [ ] Services
-- [ ] ConfigMaps
-- [ ] Secrets
-- [ ] Namespaces
-
-### Advanced
-- [ ] Watch resources
-- [ ] Use informers
-- [ ] Dynamic client
-- [ ] Label selectors
-- [ ] Field selectors
-
-### RBAC
-- [ ] ServiceAccounts
-- [ ] Roles
-- [ ] RoleBindings
-- [ ] ClusterRoles
+Quests 1, 2, 3, 4 + boss fight items 1–4 only. Informers can wait until Module 11 makes them load-bearing; RBAC until Module 12.
 
 ---
 
-## Next Steps
+## 📚 If you want more
 
-Once you've completed this module, move on to:
+- [client-go examples](https://github.com/kubernetes/client-go/tree/master/examples) — official, surprisingly readable now
+- 📖 "Programming Kubernetes" (Hausenblas & Schimanski) — THE book for the next two modules
+- [Kubernetes API reference](https://kubernetes.io/docs/reference/kubernetes-api/) — bookmark it
 
-**[11-kubernetes-controllers](../11-kubernetes-controllers/)** - Building Kubernetes controllers with controller-runtime.
+---
+
+## ➡️ Next up
+
+**[11-kubernetes-controllers](../11-kubernetes-controllers/)** — you stop *querying* the cluster and start *teaching it new behaviors*. The reconcile loop awaits, and after Quest 1 of this module, you already know its secret.

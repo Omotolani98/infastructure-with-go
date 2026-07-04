@@ -1,643 +1,331 @@
-# Module 11: Kubernetes Controllers
+# Module 11: Kubernetes Controllers 🧙
 
-## Overview
+> **The pitch:** Until now you've *asked* the cluster to do things. A controller *teaches the cluster to want things* — a loop that runs forever going "is reality right? no? fix it." That's the entire secret of Kubernetes, and today you write one. This is genuinely wizard-tier stuff, and you're ready for it.
 
-Controllers are the heart of Kubernetes. This module covers building custom controllers using controller-runtime, the reconciliation pattern, and handling events. You'll learn how Kubernetes maintains desired state through continuous reconciliation.
+**⏱️ Total: ~6–8 hours in 20–30 min quests.**
 
-**Why this matters for Infrastructure Engineering:**
-- Controllers automate operational tasks
-- Custom controllers extend Kubernetes functionality
-- Understanding reconciliation is key to Kubernetes mastery
-- Foundation for building operators
+**You need:** Module 10 (especially the mental model + watch/informers quests) and your kind cluster.
 
 ---
 
-## Prerequisites
+## 🚀 Quick Win (10 minutes — a working controller, for real)
 
-- Completed [10-kubernetes-basics](../10-kubernetes-basics/)
-- Understanding of Kubernetes resources and API
-- Familiarity with informers and watchers
-
----
-
-## Learning Objectives
-
-By the end of this module, you will be able to:
-
-- [ ] Understand the controller pattern
-- [ ] Build controllers with controller-runtime
-- [ ] Implement reconciliation loops
-- [ ] Handle events and requeue
-- [ ] Use predicates for filtering
-- [ ] Implement finalizers
-- [ ] Test controllers
-
----
-
-## Key Concepts
-
-### 1. The Controller Pattern
-
-```
-┌──────────────────────────────────────────────────────────────────┐
-│                      Controller Manager                          │
-├──────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│   ┌─────────────┐    ┌─────────────┐    ┌─────────────┐        │
-│   │ Controller 1│    │ Controller 2│    │ Controller 3│        │
-│   │             │    │             │    │             │        │
-│   │  Reconcile  │    │  Reconcile  │    │  Reconcile  │        │
-│   │     Loop    │    │     Loop    │    │     Loop    │        │
-│   └──────┬──────┘    └──────┬──────┘    └──────┬──────┘        │
-│          │                  │                  │                │
-│          ▼                  ▼                  ▼                │
-│   ┌──────────────────────────────────────────────────────┐     │
-│   │                    Work Queue                         │     │
-│   │  [namespace/name] [namespace/name] [namespace/name]  │     │
-│   └──────────────────────────────────────────────────────┘     │
-│                              ▲                                  │
-│                              │                                  │
-│   ┌──────────────────────────────────────────────────────┐     │
-│   │                     Informer Cache                    │     │
-│   │            (Watches API Server for changes)           │     │
-│   └──────────────────────────────────────────────────────┘     │
-│                              ▲                                  │
-└──────────────────────────────│──────────────────────────────────┘
-                               │
-                    ┌──────────┴──────────┐
-                    │    API Server       │
-                    │    (etcd backend)   │
-                    └─────────────────────┘
-```
-
-### 2. Setting Up controller-runtime
-
-```go
+```bash
+mkdir -p ~/go-quests/11 && cd ~/go-quests/11
+go mod init quests/11
+go get sigs.k8s.io/controller-runtime@latest
+cat << 'EOF' > main.go
 package main
 
 import (
-    "flag"
+    "context"
     "os"
 
-    "k8s.io/apimachinery/pkg/runtime"
-    utilruntime "k8s.io/apimachinery/pkg/util/runtime"
-    clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-    ctrl "sigs.k8s.io/controller-runtime"
-    "sigs.k8s.io/controller-runtime/pkg/log/zap"
-)
-
-var (
-    scheme   = runtime.NewScheme()
-    setupLog = ctrl.Log.WithName("setup")
-)
-
-func init() {
-    utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-    // Add your custom types to scheme here
-}
-
-func main() {
-    var metricsAddr string
-    var enableLeaderElection bool
-
-    flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "metrics endpoint")
-    flag.BoolVar(&enableLeaderElection, "leader-elect", false, "enable leader election")
-    flag.Parse()
-
-    ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
-
-    mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
-        Scheme:             scheme,
-        MetricsBindAddress: metricsAddr,
-        Port:               9443,
-        LeaderElection:     enableLeaderElection,
-        LeaderElectionID:   "my-controller.example.com",
-    })
-    if err != nil {
-        setupLog.Error(err, "unable to create manager")
-        os.Exit(1)
-    }
-
-    // Setup controllers
-    if err := (&PodReconciler{
-        Client: mgr.GetClient(),
-        Scheme: mgr.GetScheme(),
-    }).SetupWithManager(mgr); err != nil {
-        setupLog.Error(err, "unable to create controller")
-        os.Exit(1)
-    }
-
-    setupLog.Info("starting manager")
-    if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
-        setupLog.Error(err, "problem running manager")
-        os.Exit(1)
-    }
-}
-```
-
-### 3. Basic Reconciler
-
-```go
-package controllers
-
-import (
-    "context"
-
     corev1 "k8s.io/api/core/v1"
-    "k8s.io/apimachinery/pkg/runtime"
     ctrl "sigs.k8s.io/controller-runtime"
     "sigs.k8s.io/controller-runtime/pkg/client"
     "sigs.k8s.io/controller-runtime/pkg/log"
+    "sigs.k8s.io/controller-runtime/pkg/log/zap"
 )
 
-type PodReconciler struct {
-    client.Client
-    Scheme *runtime.Scheme
-}
+type PodWatcher struct{ client.Client }
 
-// +kubebuilder:rbac:groups=core,resources=pods,verbs=get;list;watch;update;patch
-
-func (r *PodReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+func (r *PodWatcher) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
     logger := log.FromContext(ctx)
 
-    // Fetch the Pod
     var pod corev1.Pod
     if err := r.Get(ctx, req.NamespacedName, &pod); err != nil {
-        // Pod not found - might have been deleted
         return ctrl.Result{}, client.IgnoreNotFound(err)
     }
-
-    logger.Info("Reconciling Pod", "name", pod.Name, "phase", pod.Status.Phase)
-
-    // Your reconciliation logic here
-    // ...
-
-    // Return results:
-    // - ctrl.Result{} - done, don't requeue
-    // - ctrl.Result{Requeue: true} - requeue immediately
-    // - ctrl.Result{RequeueAfter: time.Minute} - requeue after duration
-
+    logger.Info("👀 noticed a pod", "name", pod.Name, "phase", pod.Status.Phase)
     return ctrl.Result{}, nil
 }
 
-func (r *PodReconciler) SetupWithManager(mgr ctrl.Manager) error {
-    return ctrl.NewControllerManagedBy(mgr).
+func main() {
+    ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
+    mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{})
+    if err != nil {
+        os.Exit(1)
+    }
+    if err := ctrl.NewControllerManagedBy(mgr).
         For(&corev1.Pod{}).
-        Complete(r)
+        Complete(&PodWatcher{mgr.GetClient()}); err != nil {
+        os.Exit(1)
+    }
+    mgr.Start(ctrl.SetupSignalHandler())
 }
+EOF
+go run main.go
 ```
 
-### 4. Reconciliation with Status Updates
+Leave it running; in another terminal: `kubectl run boop --image=nginx`. Watch your controller *notice*. Delete the pod. It notices again. **That's a real Kubernetes controller — ~40 lines.** ✅
+
+> 🔁 **Back after a break?** Run the Quick Win controller, boop a pod at it, continue from the next unticked box.
+
+---
+
+## 🗺️ Quest Map
+
+| Quest | Time | You get |
+|-------|------|---------|
+| 1. Reconcile — the sacred loop 🌟 | ~25 min | The one idea this module orbits |
+| 2. Actually changing things | ~25 min | Your controller mutates the cluster |
+| 3. Requeue & results | ~15 min | "check again later" done properly |
+| 4. Owns & CreateOrUpdate | ~30 min | Managing child resources like a Deployment does |
+| 5. Predicates | ~15 min | Stop reconciling the whole world |
+| 6. Finalizers | ~25 min | Cleanup-before-delete, the K8s way |
+| 🏗️ Boss fight | ~2 hrs | ConfigMap-sync controller (a real-world tool) |
+
+---
+
+## Quest 1: Reconcile — The Sacred Loop 🌟 ⏱️ ~25 min
+
+**One sentence:** `Reconcile(req)` gets called with a name whenever *anything* about that object changes, and its only job is: read current state, compare to desired, converge — **idempotently**.
+
+The three commandments of Reconcile:
 
 ```go
-type DeploymentReconciler struct {
-    client.Client
-    Scheme *runtime.Scheme
-}
-
-func (r *DeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-    logger := log.FromContext(ctx)
-
-    // Fetch the Deployment
-    var deployment appsv1.Deployment
-    if err := r.Get(ctx, req.NamespacedName, &deployment); err != nil {
+func (r *MyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+    // 1. FETCH — and tolerate absence (it may already be deleted; that's fine):
+    var pod corev1.Pod
+    if err := r.Get(ctx, req.NamespacedName, &pod); err != nil {
         return ctrl.Result{}, client.IgnoreNotFound(err)
     }
 
-    // Check if deployment needs action
-    if deployment.Status.ReadyReplicas < *deployment.Spec.Replicas {
-        logger.Info("Deployment not ready",
-            "ready", deployment.Status.ReadyReplicas,
-            "desired", *deployment.Spec.Replicas)
+    // 2. COMPARE — desired vs actual. NEVER assume "why" you were called.
+    //    You don't get the event, only the name. Rebuild your view from state.
 
-        // Requeue to check again
-        return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
-    }
-
-    // Add an annotation to track reconciliation
-    if deployment.Annotations == nil {
-        deployment.Annotations = make(map[string]string)
-    }
-    deployment.Annotations["last-reconciled"] = time.Now().Format(time.RFC3339)
-
-    if err := r.Update(ctx, &deployment); err != nil {
-        logger.Error(err, "Failed to update deployment")
-        return ctrl.Result{}, err
-    }
-
-    logger.Info("Deployment reconciled successfully")
+    // 3. CONVERGE — make the smallest change toward desired, then return.
     return ctrl.Result{}, nil
 }
 ```
 
-### 5. Watching Related Resources
+**Why idempotent?** Your Reconcile WILL be called multiple times for one change, at weird times, for reasons. Running it twice must be harmless. "Make it so" — not "do the thing once."
+
+**👐 Try it now:** In your Quick Win controller, log something different for Pending vs Running vs Succeeded pods. Then `kubectl run` something and watch Reconcile fire 3–4 times for one pod as its phase moves. *Feel* the multiple-calls reality.
+
+**🎯 Done when:** the phrase "level-based, not edge-based" means something to you: you react to *state* (level), not to *events* (edges).
+
+- [ ] Quest 1 complete 🌟
+
+---
+
+## Quest 2: Actually Changing Things ⏱️ ~25 min
+
+**One sentence:** The controller-runtime client can Get/List/Update anything, so your loop can now *push back* on reality.
 
 ```go
-type DeploymentReconciler struct {
-    client.Client
-    Scheme *runtime.Scheme
-}
-
-func (r *DeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-    logger := log.FromContext(ctx)
-
-    var deployment appsv1.Deployment
-    if err := r.Get(ctx, req.NamespacedName, &deployment); err != nil {
+func (r *LabelReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+    var pod corev1.Pod
+    if err := r.Get(ctx, req.NamespacedName, &pod); err != nil {
         return ctrl.Result{}, client.IgnoreNotFound(err)
     }
 
-    // List pods owned by this deployment
-    var podList corev1.PodList
-    if err := r.List(ctx, &podList, client.InNamespace(req.Namespace),
-        client.MatchingLabels(deployment.Spec.Selector.MatchLabels)); err != nil {
-        return ctrl.Result{}, err
+    // Desired state: every pod has a "seen-by" label.
+    if pod.Labels["seen-by"] == "my-controller" {
+        return ctrl.Result{}, nil   // already converged — do NOTHING. Idempotence!
     }
 
-    logger.Info("Found pods", "count", len(podList.Items))
-
-    for _, pod := range podList.Items {
-        logger.Info("Pod status", "name", pod.Name, "phase", pod.Status.Phase)
+    if pod.Labels == nil {
+        pod.Labels = map[string]string{}
     }
-
+    pod.Labels["seen-by"] = "my-controller"
+    if err := r.Update(ctx, &pod); err != nil {
+        return ctrl.Result{}, err   // returning an error = automatic retry w/ backoff
+    }
     return ctrl.Result{}, nil
 }
+```
 
-func (r *DeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
+**👐 Try it now:** Run it, then `kubectl get pods --show-labels`. Every pod gets tagged — including ones created while your controller runs. Now `kubectl label pod <name> seen-by-` (removes it) and watch your controller *put it back within seconds*. That eerie self-healing? You built that.
+
+**🎯 Done when:** you've fought your own controller over a label and lost. (The controller always wins. That's the point of controllers.)
+
+- [ ] Quest 2 complete
+
+---
+
+## Quest 3: Requeue & Results ⏱️ ~15 min
+
+**One sentence:** Your return value is a scheduling instruction: done, retry now, or check back in N.
+
+```go
+return ctrl.Result{}, nil                              // converged. sleep till next change.
+return ctrl.Result{}, err                              // failed → auto-retry with backoff
+return ctrl.Result{RequeueAfter: time.Minute}, nil     // fine for now, re-check in 1m
+```
+
+That third one is the polite way to poll — e.g. "deployment not ready yet, look again in 10s":
+
+```go
+if deployment.Status.ReadyReplicas < *deployment.Spec.Replicas {
+    return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
+}
+```
+
+**👐 Try it now:** Make a deployment-watching reconciler that logs "⏳ 1/3 ready, checking again in 10s..." until ready, then "✅ fully rolled out". Create a 3-replica deployment and watch the countdown play out in your logs.
+
+**🎯 Done when:** you know which of the three returns to use without thinking: happy? error? or just-not-yet?
+
+- [ ] Quest 3 complete
+
+---
+
+## Quest 4: Owns & CreateOrUpdate ⏱️ ~30 min
+
+**One sentence:** `Owns()` + owner references is how a parent resource manages children — it's literally how Deployment→ReplicaSet→Pod works, and now you get the same power.
+
+```go
+// Watch MyThing AND the Deployments it creates:
+func (r *AppReconciler) SetupWithManager(mgr ctrl.Manager) error {
     return ctrl.NewControllerManagedBy(mgr).
         For(&appsv1.Deployment{}).
-        Owns(&corev1.Pod{}).  // Watch pods owned by deployment
+        Owns(&corev1.Pod{}).            // child changes → parent reconciled
         Complete(r)
 }
 
-// Watch with custom handler
-func (r *DeploymentReconciler) SetupWithManagerAdvanced(mgr ctrl.Manager) error {
-    return ctrl.NewControllerManagedBy(mgr).
-        For(&appsv1.Deployment{}).
-        Watches(
-            &source.Kind{Type: &corev1.ConfigMap{}},
-            handler.EnqueueRequestsFromMapFunc(r.findDeploymentsForConfigMap),
-        ).
-        Complete(r)
+// The golden pattern for managing a child resource:
+deployment := &appsv1.Deployment{
+    ObjectMeta: metav1.ObjectMeta{Name: app.Name + "-deploy", Namespace: app.Namespace},
 }
-
-func (r *DeploymentReconciler) findDeploymentsForConfigMap(obj client.Object) []ctrl.Request {
-    configMap := obj.(*corev1.ConfigMap)
-
-    // Find deployments that reference this ConfigMap
-    var deployments appsv1.DeploymentList
-    r.List(context.Background(), &deployments,
-        client.InNamespace(configMap.Namespace))
-
-    var requests []ctrl.Request
-    for _, dep := range deployments.Items {
-        // Check if deployment uses this ConfigMap
-        for _, volume := range dep.Spec.Template.Spec.Volumes {
-            if volume.ConfigMap != nil && volume.ConfigMap.Name == configMap.Name {
-                requests = append(requests, ctrl.Request{
-                    NamespacedName: types.NamespacedName{
-                        Name:      dep.Name,
-                        Namespace: dep.Namespace,
-                    },
-                })
-            }
-        }
-    }
-
-    return requests
-}
+result, err := ctrl.CreateOrUpdate(ctx, r.Client, deployment, func() error {
+    // this mutate function describes DESIRED state — CreateOrUpdate
+    // figures out whether that means create, patch, or nothing:
+    deployment.Spec = desiredSpecFor(app)
+    // owner reference: delete the parent → K8s garbage-collects this child. free cleanup!
+    return ctrl.SetControllerReference(&app, deployment, r.Scheme)
+})
 ```
 
-### 6. Predicates for Filtering
+`CreateOrUpdate` + a mutate function *is* idempotence-as-a-library. You'll use this exact shape in every operator you ever write.
+
+**👐 Try it now:** Controller that, for every Namespace labeled `team=yes`, ensures a ConfigMap called `team-info` exists inside it (owned by... well, ConfigMaps can't be owned by namespaces across scopes — just create/update it). Delete the ConfigMap manually; watch it resurrect.
+
+**🎯 Done when:** something you manage regrows within seconds of being deleted, and `kubectl describe` shows your annotations on it.
+
+- [ ] Quest 4 complete
+
+---
+
+## Quest 5: Predicates ⏱️ ~15 min
+
+**One sentence:** Predicates filter events *before* they reach Reconcile, so your controller isn't reconciling the entire cluster's noise.
 
 ```go
-import (
-    "sigs.k8s.io/controller-runtime/pkg/event"
-    "sigs.k8s.io/controller-runtime/pkg/predicate"
-)
-
-func (r *PodReconciler) SetupWithManager(mgr ctrl.Manager) error {
-    return ctrl.NewControllerManagedBy(mgr).
-        For(&corev1.Pod{}).
-        WithEventFilter(predicate.Funcs{
-            CreateFunc: func(e event.CreateEvent) bool {
-                // Only reconcile pods with specific label
-                return e.Object.GetLabels()["managed"] == "true"
-            },
-            UpdateFunc: func(e event.UpdateEvent) bool {
-                // Only reconcile if generation changed (spec change)
-                return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration()
-            },
-            DeleteFunc: func(e event.DeleteEvent) bool {
-                // Don't reconcile deletes
-                return false
-            },
-            GenericFunc: func(e event.GenericEvent) bool {
-                return true
-            },
-        }).
-        Complete(r)
-}
-
-// Common predicate patterns
-func ignoreDeletionPredicate() predicate.Predicate {
-    return predicate.Funcs{
-        DeleteFunc: func(e event.DeleteEvent) bool {
-            return false
+ctrl.NewControllerManagedBy(mgr).
+    For(&corev1.Pod{}).
+    WithEventFilter(predicate.Funcs{
+        CreateFunc: func(e event.CreateEvent) bool {
+            return e.Object.GetLabels()["managed"] == "true"   // only my pods
         },
-    }
-}
-
-func labelChangedPredicate() predicate.Predicate {
-    return predicate.Funcs{
         UpdateFunc: func(e event.UpdateEvent) bool {
-            return !reflect.DeepEqual(e.ObjectOld.GetLabels(), e.ObjectNew.GetLabels())
+            // only when the SPEC changed (generation bumps), not status noise:
+            return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration()
         },
-    }
-}
+        DeleteFunc: func(e event.DeleteEvent) bool { return false },
+    }).
+    Complete(r)
 ```
 
-### 7. Finalizers
+**👐 Try it now:** Add a `managed=true` label filter to your Quest 2 labeler. Create one pod with the label, one without. Only one gets reconciled — check the logs.
+
+**🎯 Done when:** your controller ignores a pod on purpose and you saw it happen.
+
+- [ ] Quest 5 complete
+
+---
+
+## Quest 6: Finalizers ⏱️ ~25 min
+
+**One sentence:** A finalizer is a "wait! I have cleanup to do!" sticky note on an object — Kubernetes won't fully delete it until every controller removes its note.
 
 ```go
-const myFinalizerName = "example.com/finalizer"
+const myFinalizer = "example.com/cleanup"
 
-func (r *ResourceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-    logger := log.FromContext(ctx)
-
-    var resource MyResource
-    if err := r.Get(ctx, req.NamespacedName, &resource); err != nil {
+func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+    var obj MyResource
+    if err := r.Get(ctx, req.NamespacedName, &obj); err != nil {
         return ctrl.Result{}, client.IgnoreNotFound(err)
     }
 
-    // Check if being deleted
-    if !resource.ObjectMeta.DeletionTimestamp.IsZero() {
-        // Object is being deleted
-        if controllerutil.ContainsFinalizer(&resource, myFinalizerName) {
-            // Run finalization logic
-            if err := r.finalizeResource(ctx, &resource); err != nil {
-                return ctrl.Result{}, err
+    if !obj.DeletionTimestamp.IsZero() {
+        // Object is dying. Do our cleanup, then release it:
+        if controllerutil.ContainsFinalizer(&obj, myFinalizer) {
+            if err := r.cleanupExternalStuff(ctx, &obj); err != nil {
+                return ctrl.Result{}, err          // cleanup failed → try again, deletion waits
             }
-
-            // Remove finalizer
-            controllerutil.RemoveFinalizer(&resource, myFinalizerName)
-            if err := r.Update(ctx, &resource); err != nil {
+            controllerutil.RemoveFinalizer(&obj, myFinalizer)
+            if err := r.Update(ctx, &obj); err != nil {
                 return ctrl.Result{}, err
             }
         }
         return ctrl.Result{}, nil
     }
 
-    // Add finalizer if not present
-    if !controllerutil.ContainsFinalizer(&resource, myFinalizerName) {
-        controllerutil.AddFinalizer(&resource, myFinalizerName)
-        if err := r.Update(ctx, &resource); err != nil {
+    // Alive: make sure our sticky note is on it.
+    if !controllerutil.ContainsFinalizer(&obj, myFinalizer) {
+        controllerutil.AddFinalizer(&obj, myFinalizer)
+        if err := r.Update(ctx, &obj); err != nil {
             return ctrl.Result{}, err
         }
     }
-
-    // Normal reconciliation logic
-    logger.Info("Reconciling resource")
-
-    return ctrl.Result{}, nil
-}
-
-func (r *ResourceReconciler) finalizeResource(ctx context.Context, resource *MyResource) error {
-    // Cleanup external resources
-    // - Delete cloud resources
-    // - Remove DNS entries
-    // - Clean up storage
-    return nil
-}
-```
-
-### 8. Owner References
-
-```go
-func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-    logger := log.FromContext(ctx)
-
-    var app MyApp
-    if err := r.Get(ctx, req.NamespacedName, &app); err != nil {
-        return ctrl.Result{}, client.IgnoreNotFound(err)
-    }
-
-    // Create or update deployment
-    deployment := &appsv1.Deployment{
-        ObjectMeta: metav1.ObjectMeta{
-            Name:      app.Name + "-deployment",
-            Namespace: app.Namespace,
-        },
-    }
-
-    result, err := ctrl.CreateOrUpdate(ctx, r.Client, deployment, func() error {
-        // Set desired state
-        deployment.Spec = appsv1.DeploymentSpec{
-            Replicas: &app.Spec.Replicas,
-            Selector: &metav1.LabelSelector{
-                MatchLabels: map[string]string{"app": app.Name},
-            },
-            Template: corev1.PodTemplateSpec{
-                ObjectMeta: metav1.ObjectMeta{
-                    Labels: map[string]string{"app": app.Name},
-                },
-                Spec: corev1.PodSpec{
-                    Containers: []corev1.Container{
-                        {
-                            Name:  "main",
-                            Image: app.Spec.Image,
-                        },
-                    },
-                },
-            },
-        }
-
-        // Set owner reference - deployment will be deleted when app is deleted
-        return ctrl.SetControllerReference(&app, deployment, r.Scheme)
-    })
-
-    if err != nil {
-        return ctrl.Result{}, err
-    }
-
-    logger.Info("Deployment reconciled", "result", result)
+    // ... normal reconcile ...
     return ctrl.Result{}, nil
 }
 ```
 
-### 9. Status Subresource
+This is how operators safely tear down cloud databases, DNS records, S3 buckets — anything living *outside* the cluster — before the in-cluster object vanishes.
 
-```go
-// Update status separately (doesn't trigger reconcile)
-func (r *AppReconciler) updateStatus(ctx context.Context, app *MyApp) error {
-    app.Status.Ready = true
-    app.Status.Replicas = app.Spec.Replicas
-    app.Status.LastUpdated = metav1.Now()
+**👐 Try it now:** Put a finalizer on ConfigMaps labeled `protected=true` whose "cleanup" is just a log line and a 5-second sleep. `kubectl delete` one and watch it hang in `Terminating` until your cleanup finishes. (You've seen resources stuck Terminating before, right? Now you know exactly why.)
 
-    return r.Status().Update(ctx, app)
-}
+**🎯 Done when:** you've made deletion wait for you, and the "stuck in Terminating" mystery from your past is solved forever.
 
-func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-    var app MyApp
-    if err := r.Get(ctx, req.NamespacedName, &app); err != nil {
-        return ctrl.Result{}, client.IgnoreNotFound(err)
-    }
-
-    // Do reconciliation...
-
-    // Update status at the end
-    app.Status.Phase = "Ready"
-    app.Status.Conditions = append(app.Status.Conditions, metav1.Condition{
-        Type:               "Available",
-        Status:             metav1.ConditionTrue,
-        LastTransitionTime: metav1.Now(),
-        Reason:             "DeploymentReady",
-        Message:            "Deployment is available",
-    })
-
-    if err := r.Status().Update(ctx, &app); err != nil {
-        return ctrl.Result{}, err
-    }
-
-    return ctrl.Result{}, nil
-}
-```
+- [ ] Quest 6 complete
 
 ---
 
-## Hands-on Exercises
+## 🏗️ Boss Fight: The ConfigMap Sync Controller ⏱️ ~2 hrs
 
-### Exercise 1: Pod Label Controller
-Build a controller that:
-1. Watches all pods
-2. Adds a timestamp label when pod starts
-3. Removes pods older than 1 hour (in test namespace)
+Build a controller people actually deploy at real companies (several open-source tools do exactly this — after today you could've written them).
 
-### Exercise 2: ConfigMap Sync Controller
-Create a controller that:
-1. Watches a "master" ConfigMap
-2. Syncs it to all namespaces
-3. Handles updates and deletes
+**The spec:**
+1. Any ConfigMap labeled `sync=global` in the `default` namespace is the **source**
+2. Your controller copies it into **every other namespace** (skip `kube-*`), adding an annotation `synced-from: default/<name>`
+3. Source updated → all copies update (Quest 2 + 4)
+4. Someone edits/deletes a copy → it converges back (self-healing — they always try, they never win)
+5. Source deleted → all copies get cleaned up (finalizer! Quest 6)
+6. New namespace appears → it receives all current global ConfigMaps (watch Namespaces too — `Watches` + a map function, or reconcile-all on namespace events)
 
-### Exercise 3: Resource Quota Controller
-Build a controller that:
-1. Watches namespaces
-2. Creates default ResourceQuota
-3. Updates based on namespace labels
+**Session split:** ① sync one ConfigMap to all namespaces once, ② updates + self-heal, ③ finalizer cleanup, ④ new-namespace handling.
 
-### Exercise 4: Deployment Scaler
-Create a controller that:
-1. Watches deployments with specific annotation
-2. Scales based on time of day
-3. Logs all scaling events
+**🎯 Done when:** the full lifecycle demo works: create → fan-out, edit copy → snaps back, delete source → all copies vanish, new namespace → auto-populated. Record the terminal, it's mesmerizing.
 
-### Exercise 5: Secret Rotator
-Build a controller that:
-1. Watches secrets with rotation annotation
-2. Generates new secrets periodically
-3. Updates dependent deployments
+- [ ] 🏆 Boss down — **commit:** `git commit -am "Module 11: the cluster obeys my reconcile loop 🧙"`
 
 ---
 
-## Mini-Projects
+## 🧪 Optional Side Quests
 
-### Project 1: Namespace Provisioner
-Build a namespace provisioning controller.
-
-**Requirements:**
-- Watch namespace creation
-- Create default resources (NetworkPolicy, LimitRange)
-- Apply RBAC from templates
-- Set default annotations
-
-### Project 2: Pod Restarter
-Create a pod restart controller.
-
-**Requirements:**
-- Watch for specific annotation
-- Restart pods on schedule
-- Track restart history
-- Respect PodDisruptionBudget
-
-### Project 3: Config Watcher
-Build a config reload controller.
-
-**Requirements:**
-- Watch ConfigMaps
-- Trigger deployment rollouts
-- Support annotation-based opt-in
-- Rate limit restarts
-
-### Project 4: Cleanup Controller
-Create a resource cleanup controller.
-
-**Requirements:**
-- Find orphaned resources
-- Configurable retention
-- Dry-run mode
-- Detailed logging
+- **Time-based scaler** (~40 min): deployments annotated `scale-down-after: 18:00` get scaled to 0 in the evening (RequeueAfter is doing the scheduling!).
+- **Orphan hunter** (~40 min): find ConfigMaps not referenced by any pod, log them; `--delete` flag makes it real. Dry-run first. Always dry-run first.
+- **envtest taste** (~30 min): controller-runtime's `envtest` spins a real API server for tests — try one Reconcile test against it. (Module 04 muscle, cluster edition.)
 
 ---
 
-## Resources
+## 😵 Overwhelmed? The minimum viable module
 
-### Official Documentation
-- [controller-runtime](https://github.com/kubernetes-sigs/controller-runtime)
-- [Kubebuilder Book](https://book.kubebuilder.io/)
-- [Controller Best Practices](https://github.com/kubernetes/community/blob/master/contributors/devel/sig-api-machinery/controllers.md)
-
-### Examples
-- [sample-controller](https://github.com/kubernetes/sample-controller)
-- [kubebuilder samples](https://github.com/kubernetes-sigs/kubebuilder/tree/master/docs/book/src/cronjob-tutorial)
-
-### Videos
-- [Writing Controllers - KubeCon](https://www.youtube.com/watch?v=AUNPLQVxvmw)
+Quests 1, 2, 3 + boss fight steps 1–3 only. Reconcile + idempotence + requeue is the soul of the whole thing; finalizers and namespace-watching can join later. Even the reduced boss is a legit real-world tool.
 
 ---
 
-## Checklist
+## 📚 If you want more
 
-### Basics
-- [ ] Set up controller-runtime
-- [ ] Create manager
-- [ ] Implement Reconcile method
-- [ ] Register with manager
-
-### Reconciliation
-- [ ] Handle not found
-- [ ] Requeue on error
-- [ ] Requeue after duration
-- [ ] Idempotent logic
-
-### Watching
-- [ ] Watch primary resource
-- [ ] Watch owned resources
-- [ ] Custom watch handlers
-- [ ] Use predicates
-
-### Ownership
-- [ ] Set owner references
-- [ ] Use CreateOrUpdate
-- [ ] Handle cascading deletes
-
-### Finalizers
-- [ ] Add finalizers
-- [ ] Implement cleanup
-- [ ] Remove finalizers
-
-### Status
-- [ ] Update status subresource
-- [ ] Use conditions
-- [ ] Track observed generation
-
-### Testing
-- [ ] Unit test reconciler
-- [ ] Integration tests
-- [ ] Use envtest
+- [Kubebuilder Book](https://book.kubebuilder.io/) — the definitive tutorial (Module 12 uses it heavily)
+- [sample-controller](https://github.com/kubernetes/sample-controller) — controllers without controller-runtime, to see what it saves you
+- 🎥 KubeCon "Writing Controllers" talks — search "AUNPLQVxvmw"
 
 ---
 
-## Next Steps
+## ➡️ Next up
 
-Once you've completed this module, move on to:
-
-**[12-kubernetes-operators](../12-kubernetes-operators/)** - Building full operators with CRDs using Operator SDK.
+**[12-kubernetes-operators](../12-kubernetes-operators/)** — the final boss of the container saga: your OWN resource type. `kubectl get mythings` returning *your* API. Everything since Module 01 has been training for this.

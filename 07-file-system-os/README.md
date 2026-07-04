@@ -1,810 +1,292 @@
-# Module 07: File System & OS
+# Module 07: Files & OS 🕵️
 
-## Overview
+> **The pitch:** This is the "hacker vibes" module — reading files, spawning processes, catching signals, watching directories for changes. It's how Docker manipulates containers and how every dev tool with a `--watch` flag works. Bonus: it's the least abstract module in the curriculum. Everything here does something you can *see* on your own machine.
 
-Understanding file systems and OS interactions is crucial for infrastructure tools. This module covers file I/O, process management, signals, and system calls. These skills are essential for building tools that interact with the underlying system.
+**⏱️ Total: ~5–6 hours in 15–25 min quests. Quests here are unusually independent — do them in any order that sounds fun.**
 
-**Why this matters for Infrastructure Engineering:**
-- Container runtimes manipulate files and processes
-- Configuration management requires file operations
-- Daemons need proper signal handling
-- System tools require low-level OS access
+**You need:** Modules 01–03.
 
 ---
 
-## Prerequisites
+## 🚀 Quick Win (5 minutes — spy on your own filesystem)
 
-- Completed Part 1: Go Foundations
-- Basic understanding of Unix/Linux concepts
+```bash
+mkdir -p ~/go-quests/07 && cd ~/go-quests/07
+go mod init quests/07
+cat << 'EOF' > main.go
+package main
 
----
-
-## Learning Objectives
-
-By the end of this module, you will be able to:
-
-- [ ] Read and write files efficiently
-- [ ] Walk directory trees
-- [ ] Execute external commands
-- [ ] Handle signals properly
-- [ ] Work with environment variables
-- [ ] Use file locks
-- [ ] Monitor file changes
-
----
-
-## Key Concepts
-
-### 1. File I/O Basics
-
-```go
 import (
-    "bufio"
-    "io"
-    "os"
-)
-
-// Reading entire file
-func readFile(path string) ([]byte, error) {
-    return os.ReadFile(path)
-}
-
-// Writing entire file
-func writeFile(path string, data []byte) error {
-    return os.WriteFile(path, data, 0644)
-}
-
-// Reading with more control
-func readWithReader(path string) error {
-    file, err := os.Open(path)
-    if err != nil {
-        return err
-    }
-    defer file.Close()
-
-    // Read all
-    data, err := io.ReadAll(file)
-    if err != nil {
-        return err
-    }
-    fmt.Println(string(data))
-    return nil
-}
-
-// Reading line by line
-func readLines(path string) ([]string, error) {
-    file, err := os.Open(path)
-    if err != nil {
-        return nil, err
-    }
-    defer file.Close()
-
-    var lines []string
-    scanner := bufio.NewScanner(file)
-    for scanner.Scan() {
-        lines = append(lines, scanner.Text())
-    }
-
-    return lines, scanner.Err()
-}
-
-// Writing with buffering
-func writeBuffered(path string, lines []string) error {
-    file, err := os.Create(path)
-    if err != nil {
-        return err
-    }
-    defer file.Close()
-
-    writer := bufio.NewWriter(file)
-    for _, line := range lines {
-        writer.WriteString(line + "\n")
-    }
-
-    return writer.Flush()
-}
-
-// Appending to file
-func appendToFile(path string, data []byte) error {
-    file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-    if err != nil {
-        return err
-    }
-    defer file.Close()
-
-    _, err = file.Write(data)
-    return err
-}
-```
-
-### 2. File Operations
-
-```go
-import (
-    "os"
-    "path/filepath"
-)
-
-// Check if file exists
-func fileExists(path string) bool {
-    _, err := os.Stat(path)
-    return !os.IsNotExist(err)
-}
-
-// Get file info
-func fileInfo(path string) error {
-    info, err := os.Stat(path)
-    if err != nil {
-        return err
-    }
-
-    fmt.Printf("Name: %s\n", info.Name())
-    fmt.Printf("Size: %d bytes\n", info.Size())
-    fmt.Printf("Mode: %s\n", info.Mode())
-    fmt.Printf("ModTime: %s\n", info.ModTime())
-    fmt.Printf("IsDir: %v\n", info.IsDir())
-
-    return nil
-}
-
-// Copy file
-func copyFile(src, dst string) error {
-    source, err := os.Open(src)
-    if err != nil {
-        return err
-    }
-    defer source.Close()
-
-    dest, err := os.Create(dst)
-    if err != nil {
-        return err
-    }
-    defer dest.Close()
-
-    _, err = io.Copy(dest, source)
-    return err
-}
-
-// Move/rename file
-func moveFile(src, dst string) error {
-    return os.Rename(src, dst)
-}
-
-// Delete file
-func deleteFile(path string) error {
-    return os.Remove(path)
-}
-
-// Create directory
-func createDir(path string) error {
-    return os.MkdirAll(path, 0755)
-}
-
-// Remove directory (with contents)
-func removeDir(path string) error {
-    return os.RemoveAll(path)
-}
-
-// Temporary file
-func createTempFile() (*os.File, error) {
-    return os.CreateTemp("", "prefix-*.txt")
-}
-
-// Temporary directory
-func createTempDir() (string, error) {
-    return os.MkdirTemp("", "myapp-")
-}
-```
-
-### 3. Walking Directories
-
-```go
-import (
+    "fmt"
     "io/fs"
-    "os"
     "path/filepath"
 )
 
-// Walk directory tree
-func walkDir(root string) error {
-    return filepath.Walk(root, func(path string, info fs.FileInfo, err error) error {
-        if err != nil {
-            return err
+func main() {
+    var count int
+    var bytes int64
+    filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+        if err != nil || d.IsDir() {
+            return nil
         }
-
-        if info.IsDir() {
-            fmt.Println("DIR:", path)
-        } else {
-            fmt.Println("FILE:", path)
-        }
-
+        info, _ := d.Info()
+        count++
+        bytes += info.Size()
         return nil
     })
+    fmt.Printf("🔍 %d files, %.1f KB — scanned in Go\n", count, float64(bytes)/1024)
 }
-
-// WalkDir (Go 1.16+, more efficient)
-func walkDirNew(root string) error {
-    return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-        if err != nil {
-            return err
-        }
-
-        if d.IsDir() {
-            // Skip hidden directories
-            if strings.HasPrefix(d.Name(), ".") {
-                return filepath.SkipDir
-            }
-        }
-
-        fmt.Println(path)
-        return nil
-    })
-}
-
-// Find files by pattern
-func findFiles(root, pattern string) ([]string, error) {
-    var matches []string
-
-    err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-        if err != nil {
-            return err
-        }
-
-        if !d.IsDir() {
-            matched, err := filepath.Match(pattern, d.Name())
-            if err != nil {
-                return err
-            }
-            if matched {
-                matches = append(matches, path)
-            }
-        }
-
-        return nil
-    })
-
-    return matches, err
-}
-
-// Read directory contents
-func listDir(path string) ([]os.DirEntry, error) {
-    return os.ReadDir(path)
-}
-
-// Glob pattern matching
-func globFiles(pattern string) ([]string, error) {
-    return filepath.Glob(pattern)
-}
+EOF
+go run main.go
+# now aim it at something bigger — edit "." to "/usr/local" or your home dir 👀
 ```
 
-### 4. Executing Commands
+You just walked a directory tree — the core move behind `du`, backup tools, and linters. ✅
+
+> 🔁 **Back after a break?** Run the scanner on a random directory, then next unticked box. Quests here don't depend on each other much — pick whatever looks shiny.
+
+---
+
+## 🗺️ Quest Map
+
+| Quest | Time | You get |
+|-------|------|---------|
+| 1. Files in & out | ~20 min | Read/write/append like it's nothing |
+| 2. Walking & finding | ~20 min | Search entire directory trees |
+| 3. Running commands 🌟 | ~25 min | Your Go code drives other programs |
+| 4. Signals | ~15 min | Catch Ctrl+C like a professional |
+| 5. Env vars | ~15 min | 12-factor config in 20 lines |
+| 6. File watching | ~20 min | React to changes in real time |
+| 🏗️ Boss fight | ~90 min | A process supervisor (mini-systemd!) |
+
+---
+
+## Quest 1: Files In & Out ⏱️ ~20 min
+
+**One sentence:** For small files it's one-liners (`os.ReadFile`/`os.WriteFile`); for big files you stream line-by-line with a scanner.
 
 ```go
-import (
-    "bytes"
-    "context"
-    "os/exec"
-    "time"
-)
+// The one-liners (fine for configs & small stuff):
+data, err := os.ReadFile("config.yaml")
+err = os.WriteFile("out.txt", []byte("hello"), 0644)
 
-// Simple command execution
-func runCommand(name string, args ...string) (string, error) {
-    cmd := exec.Command(name, args...)
-    output, err := cmd.Output()
-    return string(output), err
+// Line-by-line for big files (doesn't load the whole thing):
+file, err := os.Open("huge.log")
+if err != nil { return err }
+defer file.Close()
+
+scanner := bufio.NewScanner(file)
+for scanner.Scan() {
+    line := scanner.Text()
+    // ...
 }
 
-// With combined stdout/stderr
-func runCommandCombined(name string, args ...string) (string, error) {
-    cmd := exec.Command(name, args...)
-    output, err := cmd.CombinedOutput()
-    return string(output), err
-}
+// Appending (the flag combo to memorize-ish):
+f, _ := os.OpenFile("app.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+defer f.Close()
+f.Write([]byte("new entry\n"))
+```
 
-// Separate stdout and stderr
-func runCommandSeparate(name string, args ...string) (stdout, stderr string, err error) {
-    cmd := exec.Command(name, args...)
+**👐 Try it now:** Write a program that appends a timestamped line to `~/journal.txt` from a CLI arg: `go run . "did quest 1"`. You now have a one-line journaling tool. (ADHD bonus: capture thoughts without opening an app.)
 
-    var outBuf, errBuf bytes.Buffer
-    cmd.Stdout = &outBuf
-    cmd.Stderr = &errBuf
+**🎯 Done when:** running it three times gives three timestamped lines. `defer file.Close()` is in your muscle memory.
 
-    err = cmd.Run()
-    return outBuf.String(), errBuf.String(), err
-}
+- [ ] Quest 1 complete
 
-// With timeout
-func runCommandWithTimeout(timeout time.Duration, name string, args ...string) (string, error) {
-    ctx, cancel := context.WithTimeout(context.Background(), timeout)
-    defer cancel()
+---
 
-    cmd := exec.CommandContext(ctx, name, args...)
-    output, err := cmd.Output()
+## Quest 2: Walking & Finding ⏱️ ~20 min
 
-    if ctx.Err() == context.DeadlineExceeded {
-        return "", fmt.Errorf("command timed out")
-    }
+**One sentence:** `filepath.WalkDir` visits every file under a root and your callback decides what happens — including skipping whole directories.
 
-    return string(output), err
-}
-
-// With environment variables
-func runCommandWithEnv(name string, args []string, env map[string]string) (string, error) {
-    cmd := exec.Command(name, args...)
-
-    // Start with current env
-    cmd.Env = os.Environ()
-
-    // Add custom vars
-    for k, v := range env {
-        cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
-    }
-
-    output, err := cmd.Output()
-    return string(output), err
-}
-
-// With working directory
-func runInDir(dir, name string, args ...string) (string, error) {
-    cmd := exec.Command(name, args...)
-    cmd.Dir = dir
-    output, err := cmd.Output()
-    return string(output), err
-}
-
-// Interactive command (stdin/stdout)
-func runInteractive(name string, args ...string) error {
-    cmd := exec.Command(name, args...)
-    cmd.Stdin = os.Stdin
-    cmd.Stdout = os.Stdout
-    cmd.Stderr = os.Stderr
-    return cmd.Run()
-}
-
-// Streaming output
-func runWithStreaming(name string, args ...string) error {
-    cmd := exec.Command(name, args...)
-
-    stdout, err := cmd.StdoutPipe()
+```go
+filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
     if err != nil {
         return err
     }
-
-    if err := cmd.Start(); err != nil {
-        return err
+    if d.IsDir() && d.Name() == ".git" {
+        return filepath.SkipDir          // don't even go in there
     }
-
-    scanner := bufio.NewScanner(stdout)
-    for scanner.Scan() {
-        fmt.Println("OUTPUT:", scanner.Text())
+    if !d.IsDir() && filepath.Ext(path) == ".go" {
+        fmt.Println("found:", path)
     }
+    return nil
+})
 
-    return cmd.Wait()
-}
+// For simple cases, Glob is even less code:
+matches, _ := filepath.Glob("*.log")
 ```
 
-### 5. Signal Handling
+**👐 Try it now:** Build `bigfiles` — walks a directory, prints the 10 largest files with human-readable sizes. Run it on your home directory and discover what's eating your disk. (Genuinely useful output within 20 minutes of learning the API. That's the module in a nutshell.)
+
+**🎯 Done when:** you found at least one file you forgot existed.
+
+- [ ] Quest 2 complete
+
+---
+
+## Quest 3: Running Commands 🌟 ⏱️ ~25 min
+
+**One sentence:** `os/exec` lets your Go program run other programs — which is secretly how half of all infrastructure tools work (yes, really, lots of them shell out to `git`/`kubectl`/`terraform`).
 
 ```go
-import (
-    "context"
-    "os"
-    "os/signal"
-    "syscall"
-)
+// Simple: run, capture output
+out, err := exec.Command("git", "status", "--short").Output()
 
-// Basic signal handling
-func handleSignals() {
-    sigChan := make(chan os.Signal, 1)
-    signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+// With a timeout — Module 03 context, back again:
+ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+defer cancel()
+out, err := exec.CommandContext(ctx, "sleep", "100").Output() // dies at 5s
 
-    sig := <-sigChan
-    fmt.Printf("Received signal: %v\n", sig)
+// Streaming output live (for long-running commands):
+cmd := exec.Command("ping", "-c", "5", "go.dev")
+stdout, _ := cmd.StdoutPipe()
+cmd.Start()
+scanner := bufio.NewScanner(stdout)
+for scanner.Scan() {
+    fmt.Println("LIVE:", scanner.Text())
 }
-
-// With context cancellation
-func runWithSignalContext() {
-    ctx, cancel := context.WithCancel(context.Background())
-    defer cancel()
-
-    sigChan := make(chan os.Signal, 1)
-    signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-
-    go func() {
-        <-sigChan
-        fmt.Println("Shutting down...")
-        cancel()
-    }()
-
-    // Run your application with ctx
-    run(ctx)
-}
-
-// Graceful shutdown pattern
-func gracefulShutdown(server *http.Server) {
-    quit := make(chan os.Signal, 1)
-    signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-
-    <-quit
-    fmt.Println("Shutdown signal received")
-
-    ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-    defer cancel()
-
-    if err := server.Shutdown(ctx); err != nil {
-        log.Printf("Server shutdown error: %v", err)
-    }
-
-    fmt.Println("Server gracefully stopped")
-}
-
-// Multiple signal handlers
-func multipleSignals() {
-    sigChan := make(chan os.Signal, 1)
-    signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-
-    for sig := range sigChan {
-        switch sig {
-        case syscall.SIGINT, syscall.SIGTERM:
-            fmt.Println("Terminating...")
-            return
-        case syscall.SIGHUP:
-            fmt.Println("Reloading configuration...")
-            reloadConfig()
-        }
-    }
-}
+cmd.Wait()
 ```
 
-### 6. Environment Variables
+**👐 Try it now:** Write `run-timed` — takes a command as args, runs it with live-streamed output, and prints the exit code and duration at the end. `go run . ping -c 3 go.dev`.
+
+**🎯 Done when:** your wrapper streams output line-by-line *as it happens*, not all at once at the end.
+
+- [ ] Quest 3 complete 🌟
+
+---
+
+## Quest 4: Signals ⏱️ ~15 min
+
+**One sentence:** Ctrl+C sends SIGINT, Kubernetes sends SIGTERM before killing your pod, and catching them is a channel receive.
 
 ```go
-import "os"
+sigChan := make(chan os.Signal, 1)
+signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 
-// Get environment variable
-func getEnv(key string) string {
-    return os.Getenv(key)
-}
+fmt.Println("working... press Ctrl+C")
+sig := <-sigChan
+fmt.Printf("\ncaught %v — cleaning up properly 🧹\n", sig)
+// close files, flush buffers, THEN exit
+```
 
-// Get with default
-func getEnvWithDefault(key, defaultVal string) string {
+Fun fact you now understand: this is why `kubectl delete pod` usually takes a moment — the pod gets SIGTERM and ~30 seconds to do exactly this dance before SIGKILL ends the conversation.
+
+**👐 Try it now:** A program that prints a counter every second and, on Ctrl+C, prints "saved progress at N" before exiting. Instant respect for every well-behaved daemon you've ever stopped.
+
+**🎯 Done when:** Ctrl+C triggers your cleanup message instead of an abrupt death.
+
+- [ ] Quest 4 complete
+
+---
+
+## Quest 5: Env Vars ⏱️ ~15 min
+
+**One sentence:** `os.Getenv` + defaults = the entire "12-factor app" config pattern that containers are built on.
+
+```go
+func getEnvWithDefault(key, def string) string {
     if val := os.Getenv(key); val != "" {
         return val
     }
-    return defaultVal
+    return def
 }
 
-// Check if set
-func envIsSet(key string) bool {
-    _, ok := os.LookupEnv(key)
-    return ok
-}
-
-// Set environment variable
-func setEnv(key, value string) error {
-    return os.Setenv(key, value)
-}
-
-// Unset environment variable
-func unsetEnv(key string) error {
-    return os.Unsetenv(key)
-}
-
-// Get all environment variables
-func getAllEnv() []string {
-    return os.Environ()
-}
-
-// Parse environment into struct
 type Config struct {
-    Host     string
-    Port     int
-    Debug    bool
-    LogLevel string
+    Host  string
+    Port  int
+    Debug bool
 }
 
 func loadConfig() Config {
+    port, _ := strconv.Atoi(getEnvWithDefault("PORT", "8080"))
+    debug, _ := strconv.ParseBool(getEnvWithDefault("DEBUG", "false"))
     return Config{
-        Host:     getEnvWithDefault("HOST", "localhost"),
-        Port:     getEnvInt("PORT", 8080),
-        Debug:    getEnvBool("DEBUG", false),
-        LogLevel: getEnvWithDefault("LOG_LEVEL", "info"),
+        Host:  getEnvWithDefault("HOST", "localhost"),
+        Port:  port,
+        Debug: debug,
     }
-}
-
-func getEnvInt(key string, defaultVal int) int {
-    if val := os.Getenv(key); val != "" {
-        if i, err := strconv.Atoi(val); err == nil {
-            return i
-        }
-    }
-    return defaultVal
-}
-
-func getEnvBool(key string, defaultVal bool) bool {
-    if val := os.Getenv(key); val != "" {
-        if b, err := strconv.ParseBool(val); err == nil {
-            return b
-        }
-    }
-    return defaultVal
 }
 ```
 
-### 7. File Locking
+**👐 Try it now:** `loadConfig()` + print the result. Run it plain, then as `PORT=9999 DEBUG=true go run .`. This is exactly how your apps will read config inside Docker in Module 09.
+
+**🎯 Done when:** the env var run prints different config than the plain run.
+
+- [ ] Quest 5 complete
+
+---
+
+## Quest 6: File Watching ⏱️ ~20 min
+
+**One sentence:** [fsnotify](https://github.com/fsnotify/fsnotify) pushes filesystem events into a channel — and suddenly you can build anything with `--watch` in its name.
 
 ```go
-import (
-    "os"
-    "syscall"
-)
+watcher, _ := fsnotify.NewWatcher()
+defer watcher.Close()
+watcher.Add(".")
 
-// File lock using flock
-type FileLock struct {
-    path string
-    file *os.File
-}
-
-func NewFileLock(path string) *FileLock {
-    return &FileLock{path: path}
-}
-
-func (l *FileLock) Lock() error {
-    file, err := os.OpenFile(l.path, os.O_CREATE|os.O_RDWR, 0644)
-    if err != nil {
-        return err
-    }
-
-    err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX)
-    if err != nil {
-        file.Close()
-        return err
-    }
-
-    l.file = file
-    return nil
-}
-
-func (l *FileLock) TryLock() (bool, error) {
-    file, err := os.OpenFile(l.path, os.O_CREATE|os.O_RDWR, 0644)
-    if err != nil {
-        return false, err
-    }
-
-    err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-    if err != nil {
-        file.Close()
-        if err == syscall.EWOULDBLOCK {
-            return false, nil
+for {
+    select {
+    case event := <-watcher.Events:
+        if event.Op&fsnotify.Write == fsnotify.Write {
+            fmt.Println("✏️  modified:", event.Name)
         }
-        return false, err
+    case err := <-watcher.Errors:
+        fmt.Println("error:", err)
     }
-
-    l.file = file
-    return true, nil
-}
-
-func (l *FileLock) Unlock() error {
-    if l.file == nil {
-        return nil
-    }
-
-    err := syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
-    l.file.Close()
-    l.file = nil
-    return err
 }
 ```
 
-### 8. File Watching
+**👐 Try it now:** Run it, then edit any file in that directory from another window and watch the events roll in. Then the combo move: on every `.go` file change, use Quest 3 to run `go build ./...` — **you just built a hot-reloader.** People download tools that do this.
 
-```go
-import "github.com/fsnotify/fsnotify"
+**🎯 Done when:** saving a file triggers your reaction automatically.
 
-func watchFiles(paths []string) error {
-    watcher, err := fsnotify.NewWatcher()
-    if err != nil {
-        return err
-    }
-    defer watcher.Close()
-
-    done := make(chan bool)
-
-    go func() {
-        for {
-            select {
-            case event, ok := <-watcher.Events:
-                if !ok {
-                    return
-                }
-
-                fmt.Printf("Event: %s %s\n", event.Op, event.Name)
-
-                if event.Op&fsnotify.Write == fsnotify.Write {
-                    fmt.Println("Modified file:", event.Name)
-                }
-                if event.Op&fsnotify.Create == fsnotify.Create {
-                    fmt.Println("Created file:", event.Name)
-                }
-                if event.Op&fsnotify.Remove == fsnotify.Remove {
-                    fmt.Println("Removed file:", event.Name)
-                }
-
-            case err, ok := <-watcher.Errors:
-                if !ok {
-                    return
-                }
-                fmt.Println("Error:", err)
-            }
-        }
-    }()
-
-    for _, path := range paths {
-        if err := watcher.Add(path); err != nil {
-            return err
-        }
-    }
-
-    <-done
-    return nil
-}
-```
+- [ ] Quest 6 complete
 
 ---
 
-## Hands-on Exercises
+## 🏗️ Boss Fight: Process Supervisor (mini-systemd) ⏱️ ~90 min
 
-### Exercise 1: File Utilities
-Build file utility functions:
-1. Copy directory recursively
-2. Find duplicate files by content
-3. Count lines in all files
-4. Calculate directory size
+Build a supervisor that keeps processes alive — the core idea behind systemd, Docker's restart policies, and Kubernetes' restart loop, in miniature.
 
-### Exercise 2: Log Rotator
-Create a log rotation utility:
-1. Rotate log when size exceeds limit
-2. Keep N rotated files
-3. Compress old files
-4. Handle concurrent writes
+**The spec:**
+1. Read a config of services to run — env vars or a simple file, your call (Quest 5): e.g. `SVC1="ping -i 2 go.dev"`, `SVC2="sleep 10"`
+2. Start each service (Quest 3), streaming output prefixed with its name: `[svc1] 64 bytes from...`
+3. If a service exits, log it and **restart it after 2 seconds** (this is the supervisor magic — one goroutine per service, Module 03)
+4. On Ctrl+C (Quest 4): stop restarting, terminate children, exit cleanly
+5. Stretch: max-5-restarts cap → mark service as `failed` (congratulations, you've invented CrashLoopBackOff)
 
-### Exercise 3: Command Runner
-Build a command execution wrapper:
-1. Run commands with timeout
-2. Capture stdout/stderr separately
-3. Stream output in real-time
-4. Handle signals properly
+**Session split:** ① run one service with streamed prefixed output, ② the restart loop, ③ multi-service + clean shutdown.
 
-### Exercise 4: File Watcher
-Create a file watching tool:
-1. Watch directories recursively
-2. Filter by file pattern
-3. Execute command on changes
-4. Debounce rapid changes
+**🎯 Done when:** `sleep 10` visibly resurrects every time it dies, and Ctrl+C brings the whole family down cleanly. When you meet CrashLoopBackOff in Module 10, you'll smile knowingly.
 
-### Exercise 5: Environment Manager
-Build an environment variable manager:
-1. Load from .env files
-2. Support variable expansion
-3. Validate required variables
-4. Export to different formats
+- [ ] 🏆 Boss down — **commit:** `git commit -am "Module 07: I am become systemd 👹"`
 
 ---
 
-## Mini-Projects
+## 🧪 Optional Side Quests
 
-### Project 1: Backup Tool
-Build a file backup utility.
-
-**Requirements:**
-- Incremental backups
-- Compression support
-- Exclude patterns
-- Restore functionality
-- Progress reporting
-
-### Project 2: Process Manager
-Create a simple process supervisor.
-
-**Requirements:**
-- Start/stop processes
-- Auto-restart on failure
-- Log management
-- Health checks
-- Graceful shutdown
-
-### Project 3: Config Reloader
-Build a configuration hot-reload system.
-
-**Requirements:**
-- Watch config files
-- Validate new config
-- Atomic updates
-- Rollback on error
-- Signal handlers
-
-### Project 4: Disk Usage Analyzer
-Create a disk usage analysis tool.
-
-**Requirements:**
-- Scan directory tree
-- Calculate sizes
-- Find largest files
-- Visualize results
-- Export reports
+- **Duplicate finder** (~30 min): walk a tree, hash file contents (`crypto/sha256`), report dupes. Weirdly satisfying results on a real Downloads folder.
+- **Log rotator** (~40 min): when `app.log` exceeds N bytes, rename to `app.log.1`, keep last 3. Classic infra chore, good reps.
+- **.env loader** (~20 min): parse `KEY=value` lines into the environment. Then peek at [godotenv](https://github.com/joho/godotenv) and see how close you got.
 
 ---
 
-## Resources
+## 😵 Overwhelmed? The minimum viable module
 
-### Official Documentation
-- [os Package](https://pkg.go.dev/os)
-- [io Package](https://pkg.go.dev/io)
-- [path/filepath Package](https://pkg.go.dev/path/filepath)
-- [os/exec Package](https://pkg.go.dev/os/exec)
-
-### Libraries
-- [fsnotify](https://github.com/fsnotify/fsnotify) - File system notifications
-- [afero](https://github.com/spf13/afero) - Filesystem abstraction
-- [godotenv](https://github.com/joho/godotenv) - .env file loader
-
-### Tutorials
-- [Working with Files in Go](https://gobyexample.com/writing-files)
-- [Go by Example - Exec'ing Processes](https://gobyexample.com/execing-processes)
+Quests 1, 3, 4 + boss fight (skip config-from-env; hardcode the service list). Files, processes, signals — that's the OS trifecta the later modules assume.
 
 ---
 
-## Checklist
+## 📚 If you want more
 
-### File I/O
-- [ ] Read entire file
-- [ ] Read line by line
-- [ ] Write file
-- [ ] Append to file
-- [ ] Buffered I/O
-
-### File Operations
-- [ ] Check file existence
-- [ ] Get file info
-- [ ] Copy files
-- [ ] Move/rename files
-- [ ] Delete files/directories
-- [ ] Create temporary files
-
-### Directory Operations
-- [ ] Walk directory tree
-- [ ] List directory contents
-- [ ] Create directories
-- [ ] Glob patterns
-
-### Process Execution
-- [ ] Run simple commands
-- [ ] Capture output
-- [ ] Handle timeout
-- [ ] Set environment
-- [ ] Set working directory
-- [ ] Stream output
-
-### Signal Handling
-- [ ] Catch signals
-- [ ] Graceful shutdown
-- [ ] Context cancellation
-- [ ] Multiple signal types
-
-### Environment
-- [ ] Get/set variables
-- [ ] Default values
-- [ ] Parse to struct
-
-### Advanced
-- [ ] File locking
-- [ ] File watching
-- [ ] Permissions
+- [Go by Example: Reading Files](https://gobyexample.com/reading-files) · [Exec'ing Processes](https://gobyexample.com/execing-processes) · [Signals](https://gobyexample.com/signals)
+- [fsnotify](https://github.com/fsnotify/fsnotify) · [afero](https://github.com/spf13/afero) (filesystem as an interface — great for tests, very Module 04)
 
 ---
 
-## Next Steps
+## ➡️ Next up
 
-Once you've completed this module, move on to:
-
-**[08-databases](../08-databases/)** - Working with SQL databases, Redis, and etcd.
+**[08-databases](../08-databases/)** — Postgres, Redis, and etcd (the database that *is* Kubernetes' memory). Or skip ahead to **[09-docker-containers](../09-docker-containers/)** if the container saga is calling — 08 can wait.

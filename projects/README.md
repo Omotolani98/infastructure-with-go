@@ -1,374 +1,164 @@
-# Capstone Projects
+# Capstone Projects 🏁
 
-## Overview
-
-These capstone projects are designed to integrate everything you've learned throughout the roadmap. Each project combines multiple modules and challenges you to build production-quality infrastructure tools.
-
-Pick projects that align with your interests and career goals. Start with simpler projects and progress to more complex ones.
+> **The pitch:** The victory lap. These aren't exercises — they're portfolio pieces, interview stories, and possibly future open-source projects. Everything you built in the modules was training. This is the game.
 
 ---
 
-## Project Categories
+## ⚠️ The ADHD Rules of Capstone Club
 
-### Beginner Projects
-*Estimated completion: 1-2 weeks each*
+Capstones are where ambitious people with ADHD go to accumulate seven half-finished repos. Not you. Not this time. The rules:
+
+1. **Pick ONE.** Not three. One. The picker below helps. (You can do another after — "after" means "after one is DONE.")
+2. **Define "done" before you start** — steal the ✅ Ship Checklist at the bottom, cut it down, write YOUR definition at the top of the project's README on day one. Done is a decision, not a feeling.
+3. **Work in the same 25-minute quests** as always. A capstone is just 30–60 quests wearing a trenchcoat.
+4. **Keep a `LOG.md`** — one line per session: date + what you did + what's next. This file is your re-entry ritual: vanish for three weeks, read the last line, resume in 90 seconds. It's also proof of momentum on bad days.
+5. **Ship at 80%.** A deployed, documented, slightly-imperfect project beats a flawless one that lives only in your head. You can always ship v2.
+
+---
+
+## 🎯 Pick Your Fighter
+
+**Answer one question: what sounded the most fun while you were doing the modules?**
+
+| If you loved... | Build this | Size |
+|---|---|---|
+| The CLI module (05) | 🥉 Log Aggregator | ~2 weeks of sessions |
+| Proxies & networking (06) | 🥉 API Gateway | ~2 weeks |
+| Docker puppeteering (09) | 🥈 Container Registry | ~3–4 weeks |
+| Controllers (11) | 🥈 Deployment Controller | ~3–4 weeks |
+| The operator boss (12) | 🥇 Database Operator | ~6–8 weeks |
+| The mesh summit (15) | 🥇 Service Mesh Control Plane | ~6–8 weeks |
+| Watching things converge | 🥇 GitOps Controller | ~6–8 weeks |
+
+🥉 = confidence builder · 🥈 = solid portfolio piece · 🥇 = "tell me about a project you're proud of" annihilator
+
+**Rule of thumb:** if this is your first capstone, take a 🥉 or 🥈. A finished bronze beats an abandoned gold — and finishing one funds the motivation for the next.
+
+---
+
+## 🥉 Bronze Tier (~2 weeks of sessions each)
 
 ### 1. Multi-Service Log Aggregator
-**Modules used:** 05, 06, 07, 08
+**Remixes:** 05, 06, 07, 08 · *your Module 09 log-streaming side quest grows up*
 
-Build a log collection and search system.
+Collect logs from files/HTTP/stdin, parse JSON + plaintext, store in SQLite/Postgres, query via a CLI (`logs search --level=error --since=1h`), plus live `tail -f` mode.
 
-**Requirements:**
-- Collect logs from multiple sources (files, HTTP, stdin)
-- Parse different log formats (JSON, plain text, syslog)
-- Store in a searchable format (SQLite or PostgreSQL)
-- CLI for querying logs with filters
-- Real-time tail functionality
+**First quest (do it today, 25 min):** repo + `cmd/` skeleton + read one log file and print parsed lines. That's it. You've started.
 
-**Learning Goals:**
-- File I/O and streaming
-- HTTP servers
-- Database operations
-- CLI development
+### 2. Configuration Management Tool (mini-Ansible)
+**Remixes:** 05, 07 · *the process-runner module, weaponized*
 
----
+YAML playbooks ("ensure this file exists," "run this command"), executed over SSH, idempotently — running twice changes nothing the second time (you learned that word in Module 11 😉).
 
-### 2. Configuration Management Tool
-**Modules used:** 05, 07, 08
-
-Create a tool similar to simple Ansible.
-
-**Requirements:**
-- YAML-based configuration files
-- SSH-based remote execution
-- Idempotent operations
-- Template rendering
-- Inventory management
-
-**Learning Goals:**
-- Configuration parsing
-- Remote execution
-- State management
-- Error handling
-
----
+**First quest:** parse a 2-task YAML playbook and execute both tasks locally.
 
 ### 3. API Gateway
-**Modules used:** 03, 06, 13
+**Remixes:** 03, 06, 13 · *your reverse-proxy boss fight + rate limiting + metrics*
 
-Build a simple API gateway.
+Reverse proxy with API-key auth, per-client rate limiting (token bucket — Module 03 side quest, avenged), request logging, and a Grafana dashboard of live traffic.
 
-**Requirements:**
-- Reverse proxy functionality
-- Rate limiting
-- Authentication (API keys, JWT)
-- Request/response logging
-- Prometheus metrics
-
-**Learning Goals:**
-- HTTP proxying
-- Middleware patterns
-- Concurrency
-- Observability
+**First quest:** proxy one route to one backend and log each request's duration.
 
 ---
 
-### Intermediate Projects
-*Estimated completion: 2-4 weeks each*
+## 🥈 Silver Tier (~3–4 weeks each)
 
 ### 4. Container Registry
-**Modules used:** 06, 08, 09
+**Remixes:** 06, 08, 09
 
-Build a Docker registry implementation.
+Implement enough of the Docker Registry HTTP API v2 that **real `docker push` and `docker pull` work against your server.** Blob storage on disk, manifest handling, basic auth. The moment docker CLI accepts your registry as legitimate is a top-5 curriculum high.
 
-**Requirements:**
-- Docker Registry HTTP API v2
-- Layer storage (filesystem or S3)
-- Image manifest handling
-- Authentication
-- Garbage collection
-
-**Learning Goals:**
-- Docker internals
-- Blob storage
-- API implementation
-- Authentication
-
----
+**First quest:** implement `GET /v2/` (the version check — it's ~5 lines) and watch `docker login localhost:5000` talk to your code.
 
 ### 5. Kubernetes Deployment Controller
-**Modules used:** 10, 11, 13
+**Remixes:** 10, 11, 13
 
-Create a custom deployment strategy controller.
+A controller implementing canary deployments: annotation on a Deployment → your controller creates the canary at 10%, watches error metrics from Prometheus (13!), auto-promotes or auto-rolls-back. This is a real product category (Argo Rollouts / Flagger) in miniature.
 
-**Requirements:**
-- Watch Deployment resources
-- Implement blue/green deployment
-- Implement canary deployment
-- Automatic rollback on failure
-- Metrics and alerting
+**First quest:** controller that just logs when it sees the canary annotation. (Sound familiar? Module 11 Quick Win. Everything is remixes.)
 
-**Learning Goals:**
-- Kubernetes controllers
-- Deployment strategies
-- Observability
-- Error handling
+### 6. Secret Management System
+**Remixes:** 02, 06, 08, 10
+
+A baby Vault: encrypted-at-rest storage (`crypto/aes` — the one genuinely new topic, enjoy it), token-based access policies, audit log of every read, CLI + HTTP API, K8s integration as a stretch.
+
+**First quest:** encrypt-then-decrypt one secret in a round-trip unit test (Module 04 habits!).
 
 ---
 
-### 6. Infrastructure Cost Reporter
-**Modules used:** 05, 08, 13, 14
+## 🥇 Gold Tier (~6–8 weeks each — season-length campaigns)
 
-Build a multi-cloud cost analysis tool.
+### 7. Database Operator
+**Remixes:** 08, 10, 11, 12, 13 — the full Part 3 gauntlet
 
-**Requirements:**
-- Fetch cost data from cloud APIs
-- Store historical data
-- Generate reports (daily, weekly, monthly)
-- Anomaly detection
-- Slack/email notifications
+A Redis or PostgreSQL operator: `kind: RedisCluster` with replicas + version in spec; the operator provisions StatefulSets, configures replication, handles failover, takes scheduled backups, exposes metrics. This is the project that gets replies on job applications.
 
-**Learning Goals:**
-- API integration
-- Data analysis
-- Reporting
-- Alerting
+**First quest:** kubebuilder scaffold + a CRD that creates one bare Redis pod. (Literally Module 12 Quest 3 with `image: redis`.)
 
----
+### 8. Service Mesh Control Plane
+**Remixes:** 06, 10, 11, 15
 
-### 7. Secret Management System
-**Modules used:** 06, 08, 10
+Grow your Module 15 boss fight into a K8s-native mesh: control plane watches Services/Endpoints via informers, pushes xDS to sidecars, adds mTLS between proxies, traffic-split API, topology dashboard.
 
-Create a Vault-like secrets manager.
+**First quest:** re-run your meshlet boss fight and write `LOG.md` line 1: "it still works; next: K8s informer feed."
 
-**Requirements:**
-- Encrypted storage
-- Access policies
-- Audit logging
-- Kubernetes integration
-- CLI and HTTP API
+### 9. GitOps Controller
+**Remixes:** 05, 07, 10, 11
 
-**Learning Goals:**
-- Cryptography
-- Access control
-- Kubernetes operators
-- Security
+A baby ArgoCD: poll/webhook a git repo, apply manifests to the cluster, detect drift (someone kubectl-edited behind git's back → your controller reverts it — the Module 11 self-healing demo, at repo scale), status dashboard.
+
+**First quest:** clone a repo with `os/exec` + `kubectl apply` its manifests dir. Ugly is fine; that's the walking skeleton.
 
 ---
 
-### Advanced Projects
-*Estimated completion: 4-8 weeks each*
-
-### 8. Full Kubernetes Operator
-**Modules used:** 10, 11, 12, 13
-
-Build a database operator (PostgreSQL or Redis).
-
-**Requirements:**
-- Custom Resource Definition
-- Cluster provisioning
-- Automatic failover
-- Backup/restore
-- Monitoring integration
-- Upgrade handling
-
-**Learning Goals:**
-- Full operator lifecycle
-- State management
-- Data safety
-- Operations automation
-
----
-
-### 9. Service Mesh Control Plane
-**Modules used:** 10, 11, 15
-
-Create a simplified service mesh.
-
-**Requirements:**
-- xDS control plane
-- Service discovery
-- Load balancing
-- mTLS between services
-- Traffic management
-- Observability
-
-**Learning Goals:**
-- Envoy configuration
-- Service discovery
-- Security
-- Traffic control
-
----
-
-### 10. GitOps Controller
-**Modules used:** 10, 11, 05
-
-Build an ArgoCD-like GitOps tool.
-
-**Requirements:**
-- Git repository watching
-- Kubernetes manifest sync
-- Drift detection
-- Automatic reconciliation
-- Web UI dashboard
-- Webhook support
-
-**Learning Goals:**
-- Git integration
-- Kubernetes reconciliation
-- State management
-- Web development
-
----
-
-### 11. Distributed Task Scheduler
-**Modules used:** 03, 06, 08
-
-Create a distributed job scheduler.
-
-**Requirements:**
-- Job definition and scheduling
-- Distributed execution
-- Dependency management
-- Retry and timeout handling
-- Result storage
-- Web dashboard
-
-**Learning Goals:**
-- Distributed systems
-- Coordination
-- Fault tolerance
-- Concurrency
-
----
-
-### 12. Terraform Provider
-**Modules used:** 14
-
-Build a complete Terraform provider.
-
-**Requirements:**
-- Multiple resources
-- Data sources
-- Import support
-- Comprehensive testing
-- Documentation
-- Registry publishing
-
-**Learning Goals:**
-- Provider framework
-- API design
-- Testing
-- Documentation
-
----
-
-## Project Template
-
-Use this structure for your projects:
+## 🗂️ Project Skeleton (steal this)
 
 ```
 my-project/
-├── cmd/
-│   └── main.go
-├── internal/
-│   ├── config/
-│   ├── handlers/
-│   ├── models/
-│   └── services/
-├── pkg/
-│   └── api/
-├── api/
-│   └── openapi.yaml
-├── deployments/
-│   ├── kubernetes/
-│   └── docker/
-├── scripts/
-├── docs/
-│   ├── design.md
-│   └── api.md
-├── test/
-│   └── integration/
-├── Makefile
-├── Dockerfile
-├── go.mod
-├── go.sum
-└── README.md
+├── cmd/myproject/main.go     # tiny main (Module 02 Quest 7 lives on)
+├── internal/                 # the real code
+├── deployments/              # Dockerfile, k8s manifests
+├── docs/design.md            # one page: what & why
+├── LOG.md                    # ⭐ your session log — the ADHD lifeline
+├── Makefile                  # make run / test / docker
+└── README.md                 # with your Definition of Done at the top
 ```
 
 ---
 
-## Project Checklist
+## ✅ The Ship Checklist (cut this down, then finish it)
 
-For each project, ensure you have:
+**Core (non-negotiable):**
+- [ ] Does the thing its README says it does
+- [ ] Tests for the scary parts (not 100% — the *scary* parts)
+- [ ] `make run` works on a fresh clone
+- [ ] README: what it is, one GIF/screenshot, how to run it
 
-### Code Quality
-- [ ] Clean, idiomatic Go code
-- [ ] Proper error handling
-- [ ] Comprehensive logging
-- [ ] Unit tests (>70% coverage)
-- [ ] Integration tests
-- [ ] Benchmarks for critical paths
+**Professional polish (pick 2–3, skip the rest guilt-free):**
+- [ ] Prometheus metrics + a dashboard screenshot
+- [ ] Dockerfile + K8s manifests
+- [ ] Graceful shutdown (Module 07 says hi)
+- [ ] A design.md explaining one interesting decision
+- [ ] Demo video (2 min, screen recording, no editing needed)
 
-### Documentation
-- [ ] README with setup instructions
-- [ ] Architecture documentation
-- [ ] API documentation
-- [ ] Configuration reference
-- [ ] Deployment guide
-
-### Operations
-- [ ] Prometheus metrics
-- [ ] Health check endpoints
-- [ ] Graceful shutdown
-- [ ] Configuration via env/files
-- [ ] Docker image
-- [ ] Kubernetes manifests
-
-### Security
-- [ ] Input validation
-- [ ] Authentication
-- [ ] Authorization
-- [ ] Secrets handling
-- [ ] Security scanning
+**Then SHIP:** push it, pin it on your GitHub profile, post it somewhere (r/golang loves this stuff), and put it on your CV. Done means *visible*.
 
 ---
 
-## Getting Help
+## 😵 Stuck mid-capstone? (it will happen — here's the protocol)
 
-When you're stuck:
-
-1. **Read the error message** - Go errors are usually descriptive
-2. **Check the documentation** - Official Go docs, library docs
-3. **Search existing issues** - GitHub, Stack Overflow
-4. **Debug systematically** - Add logging, use debugger
-5. **Ask for help** - Go community is helpful (Gophers Slack, Reddit)
+1. **Bored, not blocked?** Shrink the scope. Cut a feature. Shipping smaller ≠ failing; it's what real teams do every sprint.
+2. **Blocked on a bug?** Timebox 3 focused sessions. Still stuck? Post a minimal repro on Stack Overflow or Gophers Slack — and work on a different quest while you wait. Motion beats perfection.
+3. **Vanished for a month?** Normal. Read `LOG.md`, run the app, fix whatever tiny thing broke, write a new log line. You're back. No restart, no penance, no starting a "fresh better version." **Finish the one you have.**
 
 ---
 
-## Showcasing Your Work
+## 🎓 After You Ship
 
-When your project is complete:
-
-1. **Polish the README** - First impressions matter
-2. **Add screenshots/demos** - Visual aids help
-3. **Write a blog post** - Explain your design decisions
-4. **Share on social media** - Twitter, LinkedIn, Reddit
-5. **Add to your portfolio** - GitHub profile, personal site
+- **Contribute to the real thing** you just cloned in miniature — you now understand kubernetes/argo/vault issues labeled `good-first-issue` better than most applicants
+- **Write the blog post** — "I built a mini X in Go" posts do numbers, and hiring managers read them
+- **Do another capstone** — you're now allowed a second one. You finished. That was always the whole trick.
 
 ---
 
-## Next Steps After Completion
-
-Continue your learning:
-
-1. **Contribute to open source** - kubernetes, prometheus, etc.
-2. **Build your own tools** - Solve real problems
-3. **Read source code** - Learn from production systems
-4. **Stay current** - Follow Go blog, releases
-5. **Teach others** - Blog, mentor, speak
-
----
-
-**Good luck with your infrastructure engineering journey!**
+**You made it through the entire roadmap. Seriously — respect. Now go pick your fighter and write `LOG.md` line one today. 🏁**

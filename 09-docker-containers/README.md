@@ -1,751 +1,310 @@
-# Module 09: Docker & Containers
+# Module 09: Docker & Containers 🐳
 
-## Overview
+> **The pitch:** You've *used* Docker. Now you're going to *puppet* it — start containers, stream their logs, watch their events, all from Go code. The Docker CLI itself is just a Go program calling this same SDK. After this module, "how does Docker actually work?" stops being a mystery.
 
-Understanding containers at the code level is essential for infrastructure engineering. This module covers the Docker SDK for Go, container runtimes, and building tools that interact with containers. You'll learn how tools like Docker CLI and container orchestrators work under the hood.
+**⏱️ Total: ~5–6 hours in 20–30 min quests.**
 
-**Why this matters for Infrastructure Engineering:**
-- Docker, containerd, and Kubernetes are written in Go
-- Building custom container tools requires SDK knowledge
-- Understanding container internals helps debug issues
-- Many infrastructure tools integrate with container runtimes
+**You need:** Modules 01–03 + 06 (Quest 4's HTTP-client instincts help — the Docker SDK is basically a fancy HTTP client), Docker installed and running.
 
 ---
 
-## Prerequisites
+## 🚀 Quick Win (5 minutes — your Go code lists your containers)
 
-- Completed Part 1 & 2
-- Docker installed locally
-- Basic understanding of container concepts
+```bash
+mkdir -p ~/go-quests/09 && cd ~/go-quests/09
+go mod init quests/09
+go get github.com/docker/docker/client
+cat << 'EOF' > main.go
+package main
 
----
-
-## Learning Objectives
-
-By the end of this module, you will be able to:
-
-- [ ] Use the Docker SDK to manage containers
-- [ ] Build and push images programmatically
-- [ ] Monitor container events and logs
-- [ ] Create container networking
-- [ ] Work with volumes and mounts
-- [ ] Build custom container tooling
-
----
-
-## Key Concepts
-
-### 1. Docker Client Setup
-
-```go
 import (
     "context"
+    "fmt"
+    "log"
 
-    "github.com/docker/docker/api/types"
     "github.com/docker/docker/api/types/container"
     "github.com/docker/docker/client"
 )
 
-// Create Docker client
-func newDockerClient() (*client.Client, error) {
-    // Uses DOCKER_HOST env var or defaults to unix socket
-    return client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+func main() {
+    cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+    if err != nil {
+        log.Fatal(err)
+    }
+    containers, err := cli.ContainerList(context.Background(), container.ListOptions{All: true})
+    if err != nil {
+        log.Fatal(err)
+    }
+    fmt.Printf("🐳 found %d containers:\n", len(containers))
+    for _, c := range containers {
+        fmt.Printf("  %s  %s  (%s)\n", c.ID[:12], c.Image, c.State)
+    }
 }
-
-// With explicit configuration
-func newDockerClientCustom() (*client.Client, error) {
-    return client.NewClientWithOpts(
-        client.WithHost("unix:///var/run/docker.sock"),
-        client.WithAPIVersionNegotiation(),
-    )
-}
-
-// Check Docker connection
-func pingDocker(ctx context.Context, cli *client.Client) error {
-    _, err := cli.Ping(ctx)
-    return err
-}
+EOF
+go run main.go
 ```
 
-### 2. Managing Containers
+That's `docker ps -a`, except **you wrote it**. (If it lists zero containers, `docker run -d nginx` first — or your `pg` and `redis` friends from Module 08 might still be there. 👋) ✅
 
-```go
-import (
-    "github.com/docker/docker/api/types/container"
-    "github.com/docker/docker/api/types/network"
-    "github.com/docker/go-connections/nat"
-)
-
-// Create and start a container
-func runContainer(ctx context.Context, cli *client.Client) (string, error) {
-    // Container configuration
-    config := &container.Config{
-        Image: "nginx:latest",
-        Env:   []string{"NGINX_PORT=80"},
-        ExposedPorts: nat.PortSet{
-            "80/tcp": struct{}{},
-        },
-    }
-
-    // Host configuration
-    hostConfig := &container.HostConfig{
-        PortBindings: nat.PortMap{
-            "80/tcp": []nat.PortBinding{
-                {HostIP: "0.0.0.0", HostPort: "8080"},
-            },
-        },
-        RestartPolicy: container.RestartPolicy{
-            Name:              "on-failure",
-            MaximumRetryCount: 3,
-        },
-        Resources: container.Resources{
-            Memory:   256 * 1024 * 1024, // 256MB
-            NanoCPUs: 500000000,          // 0.5 CPU
-        },
-    }
-
-    // Network configuration
-    networkConfig := &network.NetworkingConfig{}
-
-    // Create container
-    resp, err := cli.ContainerCreate(ctx, config, hostConfig, networkConfig, nil, "my-nginx")
-    if err != nil {
-        return "", err
-    }
-
-    // Start container
-    if err := cli.ContainerStart(ctx, resp.ID, container.StartOptions{}); err != nil {
-        return "", err
-    }
-
-    return resp.ID, nil
-}
-
-// Stop container
-func stopContainer(ctx context.Context, cli *client.Client, containerID string) error {
-    timeout := 30 // seconds
-    return cli.ContainerStop(ctx, containerID, container.StopOptions{Timeout: &timeout})
-}
-
-// Remove container
-func removeContainer(ctx context.Context, cli *client.Client, containerID string) error {
-    return cli.ContainerRemove(ctx, containerID, container.RemoveOptions{
-        Force:         true,
-        RemoveVolumes: true,
-    })
-}
-
-// List containers
-func listContainers(ctx context.Context, cli *client.Client, all bool) ([]types.Container, error) {
-    return cli.ContainerList(ctx, container.ListOptions{All: all})
-}
-
-// Get container info
-func inspectContainer(ctx context.Context, cli *client.Client, containerID string) (types.ContainerJSON, error) {
-    return cli.ContainerInspect(ctx, containerID)
-}
-
-// Execute command in container
-func execInContainer(ctx context.Context, cli *client.Client, containerID string, cmd []string) error {
-    execConfig := types.ExecConfig{
-        Cmd:          cmd,
-        AttachStdout: true,
-        AttachStderr: true,
-    }
-
-    execID, err := cli.ContainerExecCreate(ctx, containerID, execConfig)
-    if err != nil {
-        return err
-    }
-
-    resp, err := cli.ContainerExecAttach(ctx, execID.ID, types.ExecStartCheck{})
-    if err != nil {
-        return err
-    }
-    defer resp.Close()
-
-    // Read output
-    io.Copy(os.Stdout, resp.Reader)
-
-    return nil
-}
-```
-
-### 3. Container Logs
-
-```go
-import (
-    "bufio"
-    "io"
-
-    "github.com/docker/docker/api/types/container"
-)
-
-// Get container logs
-func getContainerLogs(ctx context.Context, cli *client.Client, containerID string) (string, error) {
-    options := container.LogsOptions{
-        ShowStdout: true,
-        ShowStderr: true,
-        Timestamps: true,
-        Tail:       "100", // Last 100 lines
-    }
-
-    reader, err := cli.ContainerLogs(ctx, containerID, options)
-    if err != nil {
-        return "", err
-    }
-    defer reader.Close()
-
-    logs, err := io.ReadAll(reader)
-    return string(logs), err
-}
-
-// Stream container logs
-func streamContainerLogs(ctx context.Context, cli *client.Client, containerID string) error {
-    options := container.LogsOptions{
-        ShowStdout: true,
-        ShowStderr: true,
-        Follow:     true, // Stream logs
-        Timestamps: true,
-    }
-
-    reader, err := cli.ContainerLogs(ctx, containerID, options)
-    if err != nil {
-        return err
-    }
-    defer reader.Close()
-
-    scanner := bufio.NewScanner(reader)
-    for scanner.Scan() {
-        fmt.Println(scanner.Text())
-    }
-
-    return scanner.Err()
-}
-
-// Logs with time filter
-func getLogsSince(ctx context.Context, cli *client.Client, containerID string, since time.Time) (string, error) {
-    options := container.LogsOptions{
-        ShowStdout: true,
-        ShowStderr: true,
-        Since:      since.Format(time.RFC3339),
-    }
-
-    reader, err := cli.ContainerLogs(ctx, containerID, options)
-    if err != nil {
-        return "", err
-    }
-    defer reader.Close()
-
-    logs, err := io.ReadAll(reader)
-    return string(logs), err
-}
-```
-
-### 4. Images
-
-```go
-import (
-    "encoding/base64"
-    "encoding/json"
-    "io"
-
-    "github.com/docker/docker/api/types"
-    "github.com/docker/docker/api/types/image"
-    "github.com/docker/docker/api/types/registry"
-)
-
-// Pull image
-func pullImage(ctx context.Context, cli *client.Client, imageName string) error {
-    reader, err := cli.ImagePull(ctx, imageName, image.PullOptions{})
-    if err != nil {
-        return err
-    }
-    defer reader.Close()
-
-    // Print pull progress
-    io.Copy(os.Stdout, reader)
-    return nil
-}
-
-// Pull with authentication
-func pullImageWithAuth(ctx context.Context, cli *client.Client, imageName, username, password string) error {
-    authConfig := registry.AuthConfig{
-        Username: username,
-        Password: password,
-    }
-
-    authJSON, _ := json.Marshal(authConfig)
-    authStr := base64.URLEncoding.EncodeToString(authJSON)
-
-    reader, err := cli.ImagePull(ctx, imageName, image.PullOptions{
-        RegistryAuth: authStr,
-    })
-    if err != nil {
-        return err
-    }
-    defer reader.Close()
-
-    io.Copy(os.Stdout, reader)
-    return nil
-}
-
-// List images
-func listImages(ctx context.Context, cli *client.Client) ([]image.Summary, error) {
-    return cli.ImageList(ctx, image.ListOptions{})
-}
-
-// Remove image
-func removeImage(ctx context.Context, cli *client.Client, imageID string) error {
-    _, err := cli.ImageRemove(ctx, imageID, image.RemoveOptions{Force: true})
-    return err
-}
-
-// Build image from Dockerfile
-func buildImage(ctx context.Context, cli *client.Client, contextPath, dockerfilePath, tag string) error {
-    // Create tar archive of build context
-    buildContext, err := archive.TarWithOptions(contextPath, &archive.TarOptions{})
-    if err != nil {
-        return err
-    }
-
-    buildOptions := types.ImageBuildOptions{
-        Dockerfile: dockerfilePath,
-        Tags:       []string{tag},
-        Remove:     true,
-    }
-
-    resp, err := cli.ImageBuild(ctx, buildContext, buildOptions)
-    if err != nil {
-        return err
-    }
-    defer resp.Body.Close()
-
-    // Print build output
-    io.Copy(os.Stdout, resp.Body)
-    return nil
-}
-
-// Push image
-func pushImage(ctx context.Context, cli *client.Client, imageName, authStr string) error {
-    reader, err := cli.ImagePush(ctx, imageName, image.PushOptions{
-        RegistryAuth: authStr,
-    })
-    if err != nil {
-        return err
-    }
-    defer reader.Close()
-
-    io.Copy(os.Stdout, reader)
-    return nil
-}
-```
-
-### 5. Networks
-
-```go
-import (
-    "github.com/docker/docker/api/types/network"
-)
-
-// Create network
-func createNetwork(ctx context.Context, cli *client.Client, name string) (string, error) {
-    resp, err := cli.NetworkCreate(ctx, name, network.CreateOptions{
-        Driver: "bridge",
-        IPAM: &network.IPAM{
-            Config: []network.IPAMConfig{
-                {Subnet: "172.28.0.0/16"},
-            },
-        },
-    })
-    return resp.ID, err
-}
-
-// List networks
-func listNetworks(ctx context.Context, cli *client.Client) ([]types.NetworkResource, error) {
-    return cli.NetworkList(ctx, network.ListOptions{})
-}
-
-// Connect container to network
-func connectToNetwork(ctx context.Context, cli *client.Client, networkID, containerID string) error {
-    return cli.NetworkConnect(ctx, networkID, containerID, nil)
-}
-
-// Disconnect container from network
-func disconnectFromNetwork(ctx context.Context, cli *client.Client, networkID, containerID string) error {
-    return cli.NetworkDisconnect(ctx, networkID, containerID, false)
-}
-
-// Remove network
-func removeNetwork(ctx context.Context, cli *client.Client, networkID string) error {
-    return cli.NetworkRemove(ctx, networkID)
-}
-```
-
-### 6. Volumes
-
-```go
-import (
-    "github.com/docker/docker/api/types/volume"
-)
-
-// Create volume
-func createVolume(ctx context.Context, cli *client.Client, name string) (volume.Volume, error) {
-    return cli.VolumeCreate(ctx, volume.CreateOptions{
-        Name: name,
-        Labels: map[string]string{
-            "app": "myapp",
-        },
-    })
-}
-
-// List volumes
-func listVolumes(ctx context.Context, cli *client.Client) ([]*volume.Volume, error) {
-    resp, err := cli.VolumeList(ctx, volume.ListOptions{})
-    if err != nil {
-        return nil, err
-    }
-    return resp.Volumes, nil
-}
-
-// Remove volume
-func removeVolume(ctx context.Context, cli *client.Client, volumeName string) error {
-    return cli.VolumeRemove(ctx, volumeName, false)
-}
-
-// Container with volume mount
-func runWithVolume(ctx context.Context, cli *client.Client) (string, error) {
-    config := &container.Config{
-        Image: "nginx:latest",
-    }
-
-    hostConfig := &container.HostConfig{
-        Mounts: []mount.Mount{
-            {
-                Type:   mount.TypeVolume,
-                Source: "my-volume",
-                Target: "/usr/share/nginx/html",
-            },
-            {
-                Type:   mount.TypeBind,
-                Source: "/host/path",
-                Target: "/container/path",
-            },
-        },
-    }
-
-    resp, err := cli.ContainerCreate(ctx, config, hostConfig, nil, nil, "nginx-with-volume")
-    if err != nil {
-        return "", err
-    }
-
-    return resp.ID, cli.ContainerStart(ctx, resp.ID, container.StartOptions{})
-}
-```
-
-### 7. Events and Stats
-
-```go
-import (
-    "github.com/docker/docker/api/types"
-    "github.com/docker/docker/api/types/events"
-)
-
-// Watch Docker events
-func watchEvents(ctx context.Context, cli *client.Client) error {
-    eventsChan, errChan := cli.Events(ctx, types.EventsOptions{})
-
-    for {
-        select {
-        case event := <-eventsChan:
-            fmt.Printf("Event: %s %s %s\n", event.Type, event.Action, event.Actor.ID)
-        case err := <-errChan:
-            return err
-        case <-ctx.Done():
-            return ctx.Err()
-        }
-    }
-}
-
-// Filter events
-func watchContainerEvents(ctx context.Context, cli *client.Client) error {
-    filters := filters.NewArgs()
-    filters.Add("type", "container")
-    filters.Add("event", "start")
-    filters.Add("event", "stop")
-    filters.Add("event", "die")
-
-    eventsChan, errChan := cli.Events(ctx, types.EventsOptions{
-        Filters: filters,
-    })
-
-    for {
-        select {
-        case event := <-eventsChan:
-            handleContainerEvent(event)
-        case err := <-errChan:
-            return err
-        }
-    }
-}
-
-// Container stats
-func getContainerStats(ctx context.Context, cli *client.Client, containerID string) error {
-    stats, err := cli.ContainerStats(ctx, containerID, false)
-    if err != nil {
-        return err
-    }
-    defer stats.Body.Close()
-
-    var statsJSON types.StatsJSON
-    if err := json.NewDecoder(stats.Body).Decode(&statsJSON); err != nil {
-        return err
-    }
-
-    // Calculate CPU percentage
-    cpuDelta := float64(statsJSON.CPUStats.CPUUsage.TotalUsage - statsJSON.PreCPUStats.CPUUsage.TotalUsage)
-    systemDelta := float64(statsJSON.CPUStats.SystemUsage - statsJSON.PreCPUStats.SystemUsage)
-    cpuPercent := (cpuDelta / systemDelta) * float64(len(statsJSON.CPUStats.CPUUsage.PercpuUsage)) * 100.0
-
-    // Memory usage
-    memUsage := statsJSON.MemoryStats.Usage
-    memLimit := statsJSON.MemoryStats.Limit
-    memPercent := float64(memUsage) / float64(memLimit) * 100.0
-
-    fmt.Printf("CPU: %.2f%%, Memory: %.2f%% (%d / %d)\n",
-        cpuPercent, memPercent, memUsage, memLimit)
-
-    return nil
-}
-
-// Stream stats
-func streamContainerStats(ctx context.Context, cli *client.Client, containerID string) error {
-    stats, err := cli.ContainerStats(ctx, containerID, true) // true = stream
-    if err != nil {
-        return err
-    }
-    defer stats.Body.Close()
-
-    decoder := json.NewDecoder(stats.Body)
-    for {
-        var statsJSON types.StatsJSON
-        if err := decoder.Decode(&statsJSON); err != nil {
-            if err == io.EOF {
-                return nil
-            }
-            return err
-        }
-        // Process stats...
-    }
-}
-```
-
-### 8. Health Checks
-
-```go
-// Container with health check
-func runWithHealthCheck(ctx context.Context, cli *client.Client) (string, error) {
-    config := &container.Config{
-        Image: "nginx:latest",
-        Healthcheck: &container.HealthConfig{
-            Test:     []string{"CMD", "curl", "-f", "http://localhost/"},
-            Interval: 30 * time.Second,
-            Timeout:  10 * time.Second,
-            Retries:  3,
-        },
-    }
-
-    resp, err := cli.ContainerCreate(ctx, config, nil, nil, nil, "healthy-nginx")
-    if err != nil {
-        return "", err
-    }
-
-    return resp.ID, cli.ContainerStart(ctx, resp.ID, container.StartOptions{})
-}
-
-// Check container health
-func checkHealth(ctx context.Context, cli *client.Client, containerID string) (string, error) {
-    inspect, err := cli.ContainerInspect(ctx, containerID)
-    if err != nil {
-        return "", err
-    }
-
-    if inspect.State.Health != nil {
-        return inspect.State.Health.Status, nil
-    }
-
-    return "no healthcheck", nil
-}
-
-// Wait for healthy state
-func waitForHealthy(ctx context.Context, cli *client.Client, containerID string, timeout time.Duration) error {
-    deadline := time.Now().Add(timeout)
-
-    for time.Now().Before(deadline) {
-        status, err := checkHealth(ctx, cli, containerID)
-        if err != nil {
-            return err
-        }
-
-        if status == "healthy" {
-            return nil
-        }
-
-        time.Sleep(time.Second)
-    }
-
-    return fmt.Errorf("timeout waiting for container to be healthy")
-}
-```
+> 🔁 **Back after a break?** Run your `docker ps` clone, then next unticked box.
 
 ---
 
-## Hands-on Exercises
+## 🗺️ Quest Map
 
-### Exercise 1: Container Manager
-Build a CLI to manage containers:
-1. List running containers
-2. Start/stop containers
-3. View logs
-4. Execute commands
-
-### Exercise 2: Image Registry Client
-Create a tool to:
-1. List local images
-2. Pull images
-3. Tag images
-4. Push to registry
-
-### Exercise 3: Container Monitor
-Build a monitoring tool:
-1. Watch container events
-2. Collect CPU/memory stats
-3. Alert on thresholds
-4. Export metrics
-
-### Exercise 4: Development Environment
-Create a dev environment manager:
-1. Define services in config
-2. Start all services
-3. Show service status
-4. Clean up on exit
-
-### Exercise 5: Container Health Checker
-Build a health check system:
-1. Monitor multiple containers
-2. Custom health checks
-3. Auto-restart unhealthy
-4. Notification on failures
+| Quest | Time | You get |
+|-------|------|---------|
+| 1. Run a container from Go 🌟 | ~30 min | The create→start→stop→remove lifecycle |
+| 2. Logs | ~20 min | Your own `docker logs -f` |
+| 3. Exec | ~20 min | Run commands *inside* containers |
+| 4. Images | ~20 min | Pull & build programmatically |
+| 5. Events | ~20 min | The live feed of everything Docker does |
+| 6. Stats & health | ~25 min | CPU/memory monitoring per container |
+| 🏗️ Boss fight | ~2 hrs | Mini docker-compose (yes, really) |
 
 ---
 
-## Mini-Projects
+## Quest 1: Run a Container from Go 🌟 ⏱️ ~30 min
 
-### Project 1: Mini Docker Compose
-Build a simplified docker-compose clone.
+**One sentence:** A container's life is create → start → stop → remove, and each step is one SDK call with a config struct.
 
-**Requirements:**
-- YAML configuration
-- Start/stop services
-- Network creation
-- Volume management
-- Dependency ordering
+```go
+// The full birth of a container:
+config := &container.Config{
+    Image: "nginx:latest",
+    ExposedPorts: nat.PortSet{"80/tcp": struct{}{}},
+}
+hostConfig := &container.HostConfig{
+    PortBindings: nat.PortMap{
+        "80/tcp": []nat.PortBinding{{HostIP: "0.0.0.0", HostPort: "8080"}},
+    },
+    RestartPolicy: container.RestartPolicy{Name: "on-failure", MaximumRetryCount: 3},
+}
 
-### Project 2: Container Log Aggregator
-Create a log collection system.
+resp, err := cli.ContainerCreate(ctx, config, hostConfig, nil, nil, "my-nginx")
+if err != nil { return err }
+err = cli.ContainerStart(ctx, resp.ID, container.StartOptions{})
 
-**Requirements:**
-- Collect logs from all containers
-- Parse JSON logs
-- Search functionality
-- Stream to output
-- Filter by container/time
+// ...and its death:
+timeout := 10
+cli.ContainerStop(ctx, resp.ID, container.StopOptions{Timeout: &timeout})
+cli.ContainerRemove(ctx, resp.ID, container.RemoveOptions{Force: true})
+```
 
-### Project 3: Container Backup Tool
-Build a container backup utility.
+Recognize `RestartPolicy`? That's your Module 07 process supervisor, as a product feature. You already built this idea from scratch.
 
-**Requirements:**
-- Export container filesystem
-- Backup volumes
-- Scheduled backups
-- Restore functionality
-- Compression
+**👐 Try it now:** Write a program that creates an nginx container on port 8080, starts it, prints "check http://localhost:8080", waits for Enter, then stops and removes it. Clean entrance, clean exit.
 
-### Project 4: Registry Mirror
-Create a registry caching proxy.
+**🎯 Done when:** you see the nginx welcome page in your browser, press Enter, and `docker ps -a` shows no leftovers. Your code did the whole lifecycle.
 
-**Requirements:**
-- Cache pulled images
-- Serve cached images
-- Background refresh
-- Storage management
-- Access logging
+- [ ] Quest 1 complete 🌟
 
 ---
 
-## Resources
+## Quest 2: Logs ⏱️ ~20 min
 
-### Official Documentation
-- [Docker SDK for Go](https://docs.docker.com/engine/api/sdk/)
-- [Docker API Reference](https://docs.docker.com/engine/api/)
-- [containerd](https://containerd.io/docs/)
+**One sentence:** `ContainerLogs` returns a reader — read it all for a snapshot, or set `Follow: true` and stream forever.
 
-### Libraries
-- [docker/docker](https://github.com/moby/moby/tree/master/client) - Docker client
-- [containerd/containerd](https://github.com/containerd/containerd) - Container runtime
-- [containers/podman](https://github.com/containers/podman) - Podman
+```go
+reader, err := cli.ContainerLogs(ctx, containerID, container.LogsOptions{
+    ShowStdout: true,
+    ShowStderr: true,
+    Follow:     true,      // ← the -f in `docker logs -f`
+    Tail:       "50",
+    Timestamps: true,
+})
+if err != nil { return err }
+defer reader.Close()
 
-### Tutorials
-- [Docker SDK Examples](https://docs.docker.com/engine/api/sdk/examples/)
+scanner := bufio.NewScanner(reader)
+for scanner.Scan() {
+    fmt.Println(scanner.Text())
+}
+```
 
----
+**👐 Try it now:** Start a chatty container (`docker run -d --name chatty busybox sh -c 'while true; do date; sleep 1; done'`) and stream its logs from Go. You've rebuilt `docker logs -f`.
 
-## Checklist
+**🎯 Done when:** timestamps scroll by live in your terminal, produced by a container, delivered by your code.
 
-### Client Setup
-- [ ] Create Docker client
-- [ ] Handle authentication
-- [ ] Version negotiation
-- [ ] Error handling
-
-### Containers
-- [ ] Create containers
-- [ ] Start/stop containers
-- [ ] Remove containers
-- [ ] List containers
-- [ ] Inspect containers
-- [ ] Execute commands
-
-### Images
-- [ ] Pull images
-- [ ] Build images
-- [ ] Push images
-- [ ] List/remove images
-
-### Logs
-- [ ] Get logs
-- [ ] Stream logs
-- [ ] Filter by time
-
-### Networks
-- [ ] Create networks
-- [ ] Connect containers
-- [ ] List networks
-
-### Volumes
-- [ ] Create volumes
-- [ ] Mount volumes
-- [ ] Bind mounts
-
-### Monitoring
-- [ ] Watch events
-- [ ] Collect stats
-- [ ] Health checks
+- [ ] Quest 2 complete
 
 ---
 
-## Next Steps
+## Quest 3: Exec ⏱️ ~20 min
 
-Once you've completed this module, move on to:
+**One sentence:** Exec creates a command *inside* a running container and attaches you to its output — `docker exec`, deconstructed.
 
-**[10-kubernetes-basics](../10-kubernetes-basics/)** - Kubernetes architecture and client-go fundamentals.
+```go
+execID, err := cli.ContainerExecCreate(ctx, containerID, types.ExecConfig{
+    Cmd:          []string{"cat", "/etc/os-release"},
+    AttachStdout: true,
+    AttachStderr: true,
+})
+if err != nil { return err }
+
+resp, err := cli.ContainerExecAttach(ctx, execID.ID, types.ExecStartCheck{})
+if err != nil { return err }
+defer resp.Close()
+
+io.Copy(os.Stdout, resp.Reader)
+```
+
+**👐 Try it now:** Ask your nginx container what OS it thinks it's running (`cat /etc/os-release`), list its processes (`ps aux` — spoiler: barely any!). That near-empty process list *is* the "containers are just isolated processes" lesson, seen from inside.
+
+**🎯 Done when:** you can explain why `ps aux` in a container shows ~2 processes while your host shows hundreds.
+
+- [ ] Quest 3 complete
+
+---
+
+## Quest 4: Images ⏱️ ~20 min
+
+**One sentence:** Pulling and building images are SDK calls that stream progress JSON back at you.
+
+```go
+// Pull — the stream is the funky JSON progress you see in `docker pull`:
+reader, err := cli.ImagePull(ctx, "redis:7", image.PullOptions{})
+if err != nil { return err }
+defer reader.Close()
+io.Copy(os.Stdout, reader)     // must drain it, or the pull may not finish!
+
+// List, with sizes:
+images, _ := cli.ImageList(ctx, image.ListOptions{})
+for _, img := range images {
+    fmt.Printf("%v  %.1f MB\n", img.RepoTags, float64(img.Size)/1e6)
+}
+```
+
+**👐 Try it now:** Build `image-hog` — lists all local images sorted by size, biggest first, with human-readable MB. (You wrote this exact tool for files in Module 07 Quest 2. Different API, same shape. Learning is compounding.)
+
+**🎯 Done when:** you know which image is hogging your disk (it's always something surprising).
+
+- [ ] Quest 4 complete
+
+---
+
+## Quest 5: Events ⏱️ ~20 min
+
+**One sentence:** Docker broadcasts everything it does — start, stop, die, pull — on an event channel your code can subscribe to.
+
+```go
+eventsChan, errChan := cli.Events(ctx, events.ListOptions{})
+
+for {
+    select {
+    case event := <-eventsChan:
+        fmt.Printf("📡 %s %s %s\n", event.Type, event.Action, event.Actor.Attributes["name"])
+    case err := <-errChan:
+        return err
+    case <-ctx.Done():
+        return ctx.Err()
+    }
+}
+```
+
+**👐 Try it now:** Run your event watcher in one terminal. In another: `docker run --rm hello-world`. Watch the full lifecycle blast by: create → attach → start → die → destroy. It's like a police scanner for your container runtime.
+
+**🎯 Done when:** you can narrate a container's life story from the event feed alone. (Also: channels + select doing real work — Module 03 says hi.)
+
+- [ ] Quest 5 complete
+
+---
+
+## Quest 6: Stats & Health ⏱️ ~25 min
+
+**One sentence:** `ContainerStats` streams CPU/memory JSON, and health checks let Docker itself judge whether a container is *actually* okay.
+
+```go
+stats, err := cli.ContainerStats(ctx, containerID, false)
+if err != nil { return err }
+defer stats.Body.Close()
+
+var s container.StatsResponse
+json.NewDecoder(stats.Body).Decode(&s)
+
+memUsage := s.MemoryStats.Usage
+memLimit := s.MemoryStats.Limit
+fmt.Printf("mem: %.1f%% (%.1f MB)\n",
+    float64(memUsage)/float64(memLimit)*100, float64(memUsage)/1e6)
+```
+
+```go
+// Health checks — attach a self-test to a container at creation:
+config := &container.Config{
+    Image: "nginx:latest",
+    Healthcheck: &container.HealthConfig{
+        Test:     []string{"CMD", "curl", "-f", "http://localhost/"},
+        Interval: 30 * time.Second,
+        Retries:  3,
+    },
+}
+// later: cli.ContainerInspect(...).State.Health.Status → "healthy"
+```
+
+**👐 Try it now:** Write `top-lite` — every 2 seconds, print one line per running container: name, mem %, mem MB. Leave it running while you stop/start containers in another terminal.
+
+**🎯 Done when:** your terminal shows live per-container memory like a budget `docker stats`.
+
+- [ ] Quest 6 complete
+
+---
+
+## 🏗️ Boss Fight: Mini Docker Compose ⏱️ ~2 hrs (a genuinely epic 3–4 sessions)
+
+Build `micro-compose` — read a YAML file, bring up a multi-container app. This is the biggest boss yet, and it's a portfolio centerpiece: everyone knows what docker-compose does, and you built one.
+
+**The spec — `micro-compose.yaml`:**
+
+```yaml
+services:
+  db:
+    image: postgres:16
+    env:
+      - POSTGRES_PASSWORD=secret
+  web:
+    image: nginx:latest
+    ports:
+      - "8080:80"
+    depends_on:
+      - db
+```
+
+1. `micro-compose up` — parse YAML (`gopkg.in/yaml.v3`, struct tags from Module 02!), pull missing images (Quest 4), create + start each service (Quest 1)
+2. Respect `depends_on` ordering — start `db` before `web`
+3. Prefix each container's streamed logs with its color-free service name: `[db] ...` `[web] ...` (Quest 2 + goroutines)
+4. Ctrl+C = stop and remove everything, cleanly (Module 07 signals!)
+5. `micro-compose ps` — table of your services and their states (Module 05 tabwriter!)
+
+**Session split:** ① YAML parsing + up for one service, ② multi-service + depends_on, ③ log streaming, ④ Ctrl+C teardown + `ps`.
+
+**🎯 Done when:** `micro-compose up` boots a 2-service app with interleaved prefixed logs, and Ctrl+C leaves `docker ps -a` spotless. Count how many past modules you just used. (I count seven.)
+
+- [ ] 🏆 Boss down — **commit:** `git commit -am "Module 09: I built docker-compose from scratch 🐳🔥"`
+
+---
+
+## 🧪 Optional Side Quests
+
+- **Auto-healer** (~30 min): watch events (Quest 5); when a container dies, restart it and log the resurrection. Your Module 07 supervisor, containerized.
+- **Log aggregator** (~40 min): stream logs from ALL running containers into one interleaved, name-prefixed feed. One goroutine per container.
+- **Threshold alerter** (~30 min): poll stats; if any container exceeds N MB memory, print a loud warning. Congratulations, you've invented monitoring — see Module 13 for the industrial version.
+
+---
+
+## 😵 Overwhelmed? The minimum viable module
+
+Quests 1, 2, 5 + a boss fight without `depends_on` and `ps`. Lifecycle, logs, and events are the concepts Kubernetes builds on — the rest is bonus muscle.
+
+---
+
+## 📚 If you want more
+
+- [Docker SDK examples](https://docs.docker.com/reference/api/engine/sdk/examples/) — official, copy-paste friendly
+- [moby/moby client source](https://github.com/moby/moby/tree/master/client) — you can now actually read this
+- Curious how deep the rabbit hole goes? Look up "containers from scratch in Go" talks — namespaces + cgroups in ~100 lines.
+
+---
+
+## ➡️ Next up
+
+**[10-kubernetes-basics](../10-kubernetes-basics/)** — the big leagues. And here's the secret: Kubernetes is just this module's ideas (lifecycle, events, health checks, restart policies) at planetary scale. You're more ready than you think.

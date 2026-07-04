@@ -1,90 +1,21 @@
-# Module 05: CLI Tools
+# Module 05: CLI Tools ⭐
 
-## Overview
+> **The pitch:** `kubectl`, `terraform`, `helm`, `gh`, `docker` — you've typed these a thousand times. They're all Go programs built with the *same two libraries* you're about to learn. By the end you'll have your own `myctl` command that feels eerily like kubectl. This is the most instantly-gratifying module in the whole curriculum.
 
-Command-line tools are the backbone of infrastructure engineering. This module covers building production-quality CLI applications using Cobra and Viper - the same libraries used by kubectl, docker, and hugo. You'll learn argument parsing, configuration management, and CLI best practices.
+**⏱️ Total: ~5–6 hours in 15–30 min quests.**
 
-**Why this matters for Infrastructure Engineering:**
-- kubectl, terraform, helm - all are Go CLIs
-- Infrastructure automation requires robust command-line tools
-- Good CLIs improve developer experience and adoption
-- Understanding CLI patterns helps you use and extend existing tools
+**You need:** Modules 01–02. That's all — if you're arriving here as a motivation-boost detour, welcome, that's a legal move.
 
 ---
 
-## Prerequisites
-
-- Completed Part 1: Go Foundations
-- Comfortable with structs, interfaces, and error handling
-
----
-
-## Learning Objectives
-
-By the end of this module, you will be able to:
-
-- [ ] Build CLIs with Cobra
-- [ ] Manage configuration with Viper
-- [ ] Handle flags and arguments properly
-- [ ] Implement subcommands
-- [ ] Add shell completion
-- [ ] Create interactive prompts
-- [ ] Package and distribute CLI tools
-
----
-
-## Key Concepts
-
-### 1. Basic CLI with Standard Library
-
-```go
-package main
-
-import (
-    "flag"
-    "fmt"
-    "os"
-)
-
-func main() {
-    // Define flags
-    name := flag.String("name", "World", "name to greet")
-    count := flag.Int("count", 1, "number of greetings")
-    verbose := flag.Bool("verbose", false, "verbose output")
-
-    // Parse flags
-    flag.Parse()
-
-    // Access positional arguments
-    args := flag.Args()
-
-    if *verbose {
-        fmt.Printf("Greeting %s, %d times\n", *name, *count)
-    }
-
-    for i := 0; i < *count; i++ {
-        fmt.Printf("Hello, %s!\n", *name)
-    }
-
-    if len(args) > 0 {
-        fmt.Println("Additional args:", args)
-    }
-}
-```
-
-### 2. Cobra Basics
+## 🚀 Quick Win (7 minutes — your own command with subcommands)
 
 ```bash
-# Install Cobra
-go get -u github.com/spf13/cobra/cobra
-
-# Initialize new CLI project
-cobra-cli init myctl
-```
-
-```go
-// cmd/root.go
-package cmd
+mkdir -p ~/go-quests/05/myctl && cd ~/go-quests/05/myctl
+go mod init quests/myctl
+go get github.com/spf13/cobra@latest
+cat << 'EOF' > main.go
+package main
 
 import (
     "fmt"
@@ -93,193 +24,147 @@ import (
     "github.com/spf13/cobra"
 )
 
-var cfgFile string
+func main() {
+    root := &cobra.Command{Use: "myctl", Short: "My infrastructure CLI 😎"}
 
+    root.AddCommand(&cobra.Command{
+        Use:   "ping",
+        Short: "Check if myctl is alive",
+        Run: func(cmd *cobra.Command, args []string) {
+            fmt.Println("pong 🏓")
+        },
+    })
+
+    if err := root.Execute(); err != nil {
+        os.Exit(1)
+    }
+}
+EOF
+go run . ping        # → pong 🏓
+go run . --help      # → auto-generated help, like a real tool
+```
+
+Look at that `--help` output. **Cobra wrote professional help text for you.** You now have the same skeleton kubectl is built on. ✅
+
+> 🔁 **Back after a break?** `go run . --help` in your myctl folder — seeing your own commands listed is the best re-entry drug there is. Then next unticked box.
+
+---
+
+## 🗺️ Quest Map
+
+| Quest | Time | You get |
+|-------|------|---------|
+| 1. Flags (std lib) | ~15 min | Understand what Cobra automates |
+| 2. Cobra subcommands 🌟 | ~25 min | `myctl get pods` — the kubectl feel |
+| 3. Flags done right | ~20 min | `-n`, `--output`, required flags |
+| 4. Output formats | ~25 min | table / json / yaml, like the pros |
+| 5. Viper config | ~25 min | config file + env vars + flags, merged |
+| 6. Polish | ~20 min | exit codes, colors, shell completion |
+| 🏗️ Boss fight | ~90 min | A full `todo` CLI you'll actually use |
+
+---
+
+## Quest 1: Flags with the Standard Library ⏱️ ~15 min
+
+**One sentence:** Go's built-in `flag` package handles simple tools in 10 lines — and knowing it makes Cobra feel like a luxury, not magic.
+
+```go
+name := flag.String("name", "World", "name to greet")
+count := flag.Int("count", 1, "number of greetings")
+flag.Parse()
+
+for i := 0; i < *count; i++ {
+    fmt.Printf("Hello, %s!\n", *name)
+}
+// flag.Args() gives whatever's left over (positional args)
+```
+
+**👐 Try it now:** Build it, run `go run . -name=You -count=3`, then `go run . -h`. Free help text even here!
+
+**🎯 Done when:** you know why the variables are `*name` not `name`. (Flag functions return pointers — Module 01 Quest 5 paying rent already.)
+
+- [ ] Quest 1 complete
+
+---
+
+## Quest 2: Cobra Subcommands 🌟 ⏱️ ~25 min
+
+**One sentence:** Cobra structures a CLI as a tree of commands — `myctl` → `get` → `pods` — exactly like kubectl, because kubectl *is* Cobra.
+
+Structure it like real projects do (Module 02 Quest 7!):
+
+```go
+// cmd/root.go
 var rootCmd = &cobra.Command{
     Use:   "myctl",
-    Short: "A CLI tool for managing my infrastructure",
-    Long: `myctl is a CLI tool that helps you manage
-infrastructure resources efficiently.
-
-Examples:
-  myctl get pods
-  myctl create deployment nginx --replicas=3`,
+    Short: "A CLI for managing my infrastructure",
 }
 
 func Execute() {
     if err := rootCmd.Execute(); err != nil {
-        fmt.Fprintln(os.Stderr, err)
         os.Exit(1)
     }
 }
 
-func init() {
-    cobra.OnInitialize(initConfig)
-
-    rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "",
-        "config file (default is $HOME/.myctl.yaml)")
-}
-
-func initConfig() {
-    // Configuration initialization
-}
-```
-
-### 3. Subcommands
-
-```go
 // cmd/get.go
-package cmd
-
-import (
-    "fmt"
-
-    "github.com/spf13/cobra"
-)
-
 var getCmd = &cobra.Command{
     Use:   "get [resource]",
     Short: "Get resources",
-    Long:  `Get one or more resources from the system.`,
-    Args:  cobra.MinimumNArgs(1),
+    Args:  cobra.MinimumNArgs(1),       // Cobra validates for you
     Run: func(cmd *cobra.Command, args []string) {
-        resource := args[0]
-        namespace, _ := cmd.Flags().GetString("namespace")
-        output, _ := cmd.Flags().GetString("output")
-
-        fmt.Printf("Getting %s in namespace %s (format: %s)\n",
-            resource, namespace, output)
+        fmt.Printf("Getting %s...\n", args[0])
     },
 }
 
 func init() {
     rootCmd.AddCommand(getCmd)
+}
 
-    // Local flags (only for this command)
+// main.go is just:  func main() { cmd.Execute() }
+```
+
+**👐 Try it now:** Restructure your Quick Win into `cmd/` files and add `get` and `delete` commands. Run `go run . get pods` and `go run . delete server web-01`. Feel the power.
+
+**🎯 Done when:** `go run . --help` lists your commands, and `go run . get` (no args) politely errors thanks to `MinimumNArgs`.
+
+- [ ] Quest 2 complete 🌟
+
+---
+
+## Quest 3: Flags Done Right ⏱️ ~20 min
+
+**One sentence:** Local flags belong to one command, persistent flags cascade to all children, and Cobra enforces required ones so you don't have to.
+
+```go
+func init() {
+    // -n shorthand, "default" default — just like kubectl:
     getCmd.Flags().StringP("namespace", "n", "default", "namespace")
-    getCmd.Flags().StringP("output", "o", "table", "output format (table, json, yaml)")
+    getCmd.Flags().StringP("output", "o", "table", "output format (table|json|yaml)")
+
+    // persistent = this command AND all subcommands:
+    rootCmd.PersistentFlags().Bool("verbose", false, "verbose output")
+
+    createCmd.Flags().StringP("image", "i", "", "container image")
+    createCmd.MarkFlagRequired("image")   // Cobra yells if missing. Free validation!
 }
 
-// cmd/create.go
-var createCmd = &cobra.Command{
-    Use:   "create",
-    Short: "Create resources",
-}
-
-var createDeploymentCmd = &cobra.Command{
-    Use:   "deployment [name]",
-    Short: "Create a deployment",
-    Args:  cobra.ExactArgs(1),
-    RunE: func(cmd *cobra.Command, args []string) error {
-        name := args[0]
-        replicas, _ := cmd.Flags().GetInt("replicas")
-        image, _ := cmd.Flags().GetString("image")
-
-        if image == "" {
-            return fmt.Errorf("--image is required")
-        }
-
-        fmt.Printf("Creating deployment %s with %d replicas using %s\n",
-            name, replicas, image)
-        return nil
-    },
-}
-
-func init() {
-    rootCmd.AddCommand(createCmd)
-    createCmd.AddCommand(createDeploymentCmd)
-
-    createDeploymentCmd.Flags().IntP("replicas", "r", 1, "number of replicas")
-    createDeploymentCmd.Flags().StringP("image", "i", "", "container image")
-    createDeploymentCmd.MarkFlagRequired("image")
-}
+// Reading them inside Run:
+namespace, _ := cmd.Flags().GetString("namespace")
 ```
 
-### 4. Viper Configuration
+**👐 Try it now:** Add `-n/--namespace` and `-o/--output` to your `get` command and print them. Then run `go run . create -h` and admire the auto-documented required flag.
+
+**🎯 Done when:** `go run . get pods -n prod -o json` prints both values, and omitting a required flag produces a clean error (not a panic).
+
+- [ ] Quest 3 complete
+
+---
+
+## Quest 4: Output Formats ⏱️ ~25 min
+
+**One sentence:** Real tools let you choose `-o table|json|yaml`, and it's just a switch statement over three encoders.
 
 ```go
-package cmd
-
-import (
-    "fmt"
-    "os"
-
-    "github.com/spf13/cobra"
-    "github.com/spf13/viper"
-)
-
-func initConfig() {
-    if cfgFile != "" {
-        viper.SetConfigFile(cfgFile)
-    } else {
-        home, err := os.UserHomeDir()
-        cobra.CheckErr(err)
-
-        viper.AddConfigPath(home)
-        viper.AddConfigPath(".")
-        viper.SetConfigType("yaml")
-        viper.SetConfigName(".myctl")
-    }
-
-    // Read environment variables
-    viper.SetEnvPrefix("MYCTL")
-    viper.AutomaticEnv()
-
-    // Read config file
-    if err := viper.ReadInConfig(); err == nil {
-        fmt.Fprintln(os.Stderr, "Using config file:", viper.ConfigFileUsed())
-    }
-}
-
-// Example config file (.myctl.yaml)
-/*
-server:
-  host: localhost
-  port: 8080
-database:
-  url: postgres://localhost:5432/mydb
-log:
-  level: info
-  format: json
-*/
-
-// Accessing config values
-func connectToServer() {
-    host := viper.GetString("server.host")
-    port := viper.GetInt("server.port")
-
-    fmt.Printf("Connecting to %s:%d\n", host, port)
-}
-
-// Binding flags to viper
-func init() {
-    rootCmd.PersistentFlags().String("server-host", "localhost", "server host")
-    viper.BindPFlag("server.host", rootCmd.PersistentFlags().Lookup("server-host"))
-
-    // Environment variable binding
-    viper.BindEnv("server.host", "MYCTL_SERVER_HOST")
-}
-
-// Config priority (highest to lowest):
-// 1. Explicit Set
-// 2. Flag
-// 3. Environment variable
-// 4. Config file
-// 5. Default value
-```
-
-### 5. Output Formatting
-
-```go
-import (
-    "encoding/json"
-    "fmt"
-    "os"
-    "text/tabwriter"
-
-    "gopkg.in/yaml.v3"
-)
-
 type Resource struct {
     Name      string `json:"name" yaml:"name"`
     Namespace string `json:"namespace" yaml:"namespace"`
@@ -289,364 +174,148 @@ type Resource struct {
 func printResources(resources []Resource, format string) error {
     switch format {
     case "json":
-        return printJSON(resources)
+        enc := json.NewEncoder(os.Stdout)
+        enc.SetIndent("", "  ")
+        return enc.Encode(resources)
     case "yaml":
-        return printYAML(resources)
+        return yaml.NewEncoder(os.Stdout).Encode(resources)  // gopkg.in/yaml.v3
     case "table":
-        return printTable(resources)
-    default:
-        return fmt.Errorf("unknown format: %s", format)
-    }
-}
-
-func printJSON(v interface{}) error {
-    encoder := json.NewEncoder(os.Stdout)
-    encoder.SetIndent("", "  ")
-    return encoder.Encode(v)
-}
-
-func printYAML(v interface{}) error {
-    encoder := yaml.NewEncoder(os.Stdout)
-    return encoder.Encode(v)
-}
-
-func printTable(resources []Resource) error {
-    w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-    defer w.Flush()
-
-    // Header
-    fmt.Fprintln(w, "NAME\tNAMESPACE\tSTATUS")
-
-    // Rows
-    for _, r := range resources {
-        fmt.Fprintf(w, "%s\t%s\t%s\n", r.Name, r.Namespace, r.Status)
-    }
-
-    return nil
-}
-```
-
-### 6. Interactive Prompts
-
-```go
-import (
-    "bufio"
-    "fmt"
-    "os"
-    "strings"
-
-    "github.com/AlecAivazis/survey/v2"
-)
-
-// Simple prompt
-func simplePrompt() string {
-    reader := bufio.NewReader(os.Stdin)
-    fmt.Print("Enter your name: ")
-    name, _ := reader.ReadString('\n')
-    return strings.TrimSpace(name)
-}
-
-// Using survey library
-func interactivePrompt() error {
-    answers := struct {
-        Name      string
-        Namespace string
-        Replicas  int
-        Confirm   bool
-    }{}
-
-    questions := []*survey.Question{
-        {
-            Name:     "name",
-            Prompt:   &survey.Input{Message: "Deployment name:"},
-            Validate: survey.Required,
-        },
-        {
-            Name: "namespace",
-            Prompt: &survey.Select{
-                Message: "Namespace:",
-                Options: []string{"default", "production", "staging"},
-            },
-        },
-        {
-            Name: "replicas",
-            Prompt: &survey.Input{
-                Message: "Number of replicas:",
-                Default: "1",
-            },
-        },
-        {
-            Name:   "confirm",
-            Prompt: &survey.Confirm{Message: "Create deployment?"},
-        },
-    }
-
-    if err := survey.Ask(questions, &answers); err != nil {
-        return err
-    }
-
-    if answers.Confirm {
-        fmt.Printf("Creating %s in %s with %d replicas\n",
-            answers.Name, answers.Namespace, answers.Replicas)
-    }
-
-    return nil
-}
-```
-
-### 7. Shell Completion
-
-```go
-// cmd/completion.go
-var completionCmd = &cobra.Command{
-    Use:   "completion [bash|zsh|fish|powershell]",
-    Short: "Generate shell completion scripts",
-    Long: `Generate shell completion scripts for myctl.
-
-To load completions:
-
-Bash:
-  $ source <(myctl completion bash)
-  # To load for each session:
-  $ echo "source <(myctl completion bash)" >> ~/.bashrc
-
-Zsh:
-  $ source <(myctl completion zsh)
-
-Fish:
-  $ myctl completion fish | source
-`,
-    Args:      cobra.ExactValidArgs(1),
-    ValidArgs: []string{"bash", "zsh", "fish", "powershell"},
-    RunE: func(cmd *cobra.Command, args []string) error {
-        switch args[0] {
-        case "bash":
-            return rootCmd.GenBashCompletion(os.Stdout)
-        case "zsh":
-            return rootCmd.GenZshCompletion(os.Stdout)
-        case "fish":
-            return rootCmd.GenFishCompletion(os.Stdout, true)
-        case "powershell":
-            return rootCmd.GenPowerShellCompletion(os.Stdout)
+        w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+        defer w.Flush()
+        fmt.Fprintln(w, "NAME\tNAMESPACE\tSTATUS")
+        for _, r := range resources {
+            fmt.Fprintf(w, "%s\t%s\t%s\n", r.Name, r.Namespace, r.Status)
         }
         return nil
-    },
-}
-
-// Custom completion for flags
-func init() {
-    getCmd.RegisterFlagCompletionFunc("namespace", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-        // Return dynamic list of namespaces
-        namespaces := []string{"default", "kube-system", "production", "staging"}
-        return namespaces, cobra.ShellCompDirectiveNoFileComp
-    })
+    default:
+        return fmt.Errorf("unknown format: %s (use table, json, or yaml)", format)
+    }
 }
 ```
 
-### 8. Error Handling & Exit Codes
+**👐 Try it now:** Hardcode 3 fake resources, wire `-o` to this function, and run all three formats. The aligned table columns from `tabwriter` are *chef's kiss*.
+
+**🎯 Done when:** `go run . get pods -o table` looks suspiciously like actual kubectl output. Screenshot-worthy moment.
+
+- [ ] Quest 4 complete
+
+---
+
+## Quest 5: Viper Config ⏱️ ~25 min
+
+**One sentence:** Viper merges config file + env vars + flags into one lookup, with a fixed pecking order: **flag beats env var beats config file beats default**.
 
 ```go
-const (
-    ExitSuccess = 0
-    ExitError   = 1
-    ExitUsage   = 2
-)
+func initConfig() {
+    viper.AddConfigPath("$HOME")
+    viper.AddConfigPath(".")
+    viper.SetConfigType("yaml")
+    viper.SetConfigName(".myctl")     // finds .myctl.yaml
 
-var rootCmd = &cobra.Command{
-    Use:          "myctl",
-    SilenceUsage: true,  // Don't show usage on error
-    RunE: func(cmd *cobra.Command, args []string) error {
-        // Return error instead of os.Exit
-        return nil
-    },
+    viper.SetEnvPrefix("MYCTL")       // MYCTL_SERVER_HOST → server.host
+    viper.AutomaticEnv()
+
+    viper.ReadInConfig()              // fine if missing — that's what defaults are for
 }
 
-func Execute() {
-    if err := rootCmd.Execute(); err != nil {
-        // Error already printed by Cobra
-        os.Exit(ExitError)
-    }
-}
-
-// Custom error types
-type UsageError struct {
-    message string
-}
-
-func (e *UsageError) Error() string {
-    return e.message
-}
-
-// In command
-RunE: func(cmd *cobra.Command, args []string) error {
-    if someCondition {
-        cmd.SilenceUsage = false  // Show usage for this error
-        return &UsageError{"invalid arguments provided"}
-    }
-
-    if err := doSomething(); err != nil {
-        return fmt.Errorf("operation failed: %w", err)
-    }
-
-    return nil
-},
+// Anywhere in the app:
+host := viper.GetString("server.host")
 ```
 
----
+**👐 Try it now:** Create `.myctl.yaml` with `server: {host: localhost, port: 8080}`, add a `config show` command that prints the values, then override with `MYCTL_SERVER_HOST=prod.example.com go run . config show`. Watch the env var win.
 
-## Hands-on Exercises
+**🎯 Done when:** you've seen the same key resolve differently from file vs env var, and can recite the pecking order.
 
-### Exercise 1: Basic CLI
-Build a CLI that:
-1. Takes a `--name` flag
-2. Takes a `--count` flag
-3. Prints a greeting the specified number of times
-
-### Exercise 2: Subcommands
-Create a `todo` CLI with subcommands:
-1. `todo add "task description"`
-2. `todo list`
-3. `todo done <id>`
-4. Store tasks in a JSON file
-
-### Exercise 3: Configuration
-Build a CLI that:
-1. Reads config from file, env vars, and flags
-2. Shows which config source is being used
-3. Has a `config show` command
-
-### Exercise 4: Output Formats
-Create a CLI that:
-1. Fetches data (mock it)
-2. Supports `--output` flag (table, json, yaml)
-3. Has nice table formatting with headers
-
-### Exercise 5: Interactive Mode
-Build a CLI that:
-1. Has an interactive `init` command
-2. Asks for project name, type, options
-3. Generates a config file from answers
+- [ ] Quest 5 complete
 
 ---
 
-## Mini-Projects
+## Quest 6: Polish ⏱️ ~20 min
 
-### Project 1: Infrastructure CLI
-Build a CLI for managing cloud resources (mock backend).
+**One sentence:** Three tiny touches — error handling with `RunE`, real exit codes, free shell completion — separate "script" from "tool".
 
-**Requirements:**
-- Commands: `server list`, `server create`, `server delete`
-- Flags for region, size, tags
-- Configuration file support
-- Multiple output formats
-- Shell completion
+```go
+var rootCmd = &cobra.Command{
+    Use:          "myctl",
+    SilenceUsage: true,   // errors shouldn't dump the whole usage screen
+}
 
-### Project 2: Configuration Manager
-Build a tool similar to `kubectl config`.
+// Use RunE (return errors) instead of Run (swallow them):
+RunE: func(cmd *cobra.Command, args []string) error {
+    if err := doThing(); err != nil {
+        return fmt.Errorf("doing thing: %w", err)  // Module 02 wrapping!
+    }
+    return nil
+},
 
-**Requirements:**
-- Manage multiple contexts/clusters
-- `config use-context`, `config get-contexts`
-- `config set` for updating values
-- Store in YAML file
+// Execute exits nonzero on error → scripts can check $?
+func Execute() {
+    if err := rootCmd.Execute(); err != nil {
+        os.Exit(1)
+    }
+}
+```
 
-### Project 3: Log Viewer
-Create a CLI for viewing and filtering logs.
+And the party trick — Cobra generates shell completion *for free*:
 
-**Requirements:**
-- Read from file or stdin
-- Filter by level, time range, pattern
-- Color-coded output
-- Follow mode (`-f`)
-- JSON log parsing
+```bash
+go run . completion zsh   # yes, tab-completion for YOUR tool
+```
 
-### Project 4: Release Manager
-Build a CLI for managing releases.
+**🎯 Done when:** a failing command exits with code 1 (`echo $?` shows it) and prints one clean error line.
 
-**Requirements:**
-- `release list`, `release create`, `release rollback`
-- Git tag integration
-- Changelog generation
-- Semantic versioning support
-- Confirmation prompts
+- [ ] Quest 6 complete
 
 ---
 
-## Resources
+## 🏗️ Boss Fight: A Todo CLI You'll Actually Use ⏱️ ~90 min (split freely: it's 3 clean sessions)
 
-### Official Documentation
-- [Cobra Documentation](https://github.com/spf13/cobra)
-- [Viper Documentation](https://github.com/spf13/viper)
-- [Go flag package](https://pkg.go.dev/flag)
+Yes, a todo app — but hear me out: **you have ADHD and you're building your own task capture tool.** This boss fight pays rent forever.
 
-### Tutorials
-- [Building CLI Apps in Go](https://spf13.com/presentation/building-an-awesome-cli-app-in-go-oscon/)
-- [Cobra Generator](https://github.com/spf13/cobra-cli)
+**The spec:**
+1. `todo add "email the landlord"` — appends to a JSON file in `$HOME/.todo.json`
+2. `todo list` — table output with ID, age ("2d ago"), and text; done items dimmed or hidden
+3. `todo done 3` — marks item 3 complete (`todo done 3 4 5` for a combo hit)
+4. `todo list -o json` — because you're a professional now (Quest 4)
+5. Errors are graceful: missing file = empty list, bad ID = clear message, exit code 1
 
-### Libraries
-- [cobra](https://github.com/spf13/cobra) - CLI framework
-- [viper](https://github.com/spf13/viper) - Configuration
-- [survey](https://github.com/AlecAivazis/survey) - Interactive prompts
-- [color](https://github.com/fatih/color) - Terminal colors
-- [tablewriter](https://github.com/olekukonko/tablewriter) - ASCII tables
-- [progressbar](https://github.com/schollz/progressbar) - Progress bars
+**Session split:** ① `add` + JSON save/load, ② `list` with table, ③ `done` + polish.
 
-### Examples to Study
-- [kubectl](https://github.com/kubernetes/kubectl)
-- [hugo](https://github.com/gohugoio/hugo)
-- [gh (GitHub CLI)](https://github.com/cli/cli)
-- [terraform](https://github.com/hashicorp/terraform)
+**Stretch (only if hyperfocus strikes):** `todo nag` prints a random unfinished item — pipe it into your shell prompt for chaos-driven productivity.
 
----
+**🎯 Done when:** you `go install` it and add a real todo from any directory:
 
-## Checklist
+```bash
+go install .
+todo add "finish module 06"
+```
 
-### Basic CLI
-- [ ] Parse command-line flags
-- [ ] Handle positional arguments
-- [ ] Use short and long flag forms
-- [ ] Set default values
-- [ ] Mark required flags
-
-### Cobra
-- [ ] Create root command
-- [ ] Add subcommands
-- [ ] Use persistent vs local flags
-- [ ] Implement command aliases
-- [ ] Add command examples in help
-
-### Viper
-- [ ] Read from config files
-- [ ] Support multiple formats (yaml, json, toml)
-- [ ] Bind environment variables
-- [ ] Bind flags to config
-- [ ] Understand config precedence
-
-### Output
-- [ ] Support JSON output
-- [ ] Support YAML output
-- [ ] Create formatted tables
-- [ ] Use colors appropriately
-- [ ] Handle quiet/verbose modes
-
-### User Experience
-- [ ] Write good help text
-- [ ] Add examples
-- [ ] Implement shell completion
-- [ ] Handle errors gracefully
-- [ ] Use appropriate exit codes
-
-### Advanced
-- [ ] Interactive prompts
-- [ ] Progress indicators
-- [ ] Confirmation dialogs
-- [ ] Configuration validation
-- [ ] Plugin system
+- [ ] 🏆 Boss down — **commit:** `git commit -am "Module 05: I have my own CLI now 🛠️"`
 
 ---
 
-## Next Steps
+## 🧪 Optional Side Quests
 
-Once you've completed this module, move on to:
+- **Mock cloud CLI** (~45 min): `server list/create/delete` with fake data, region flags, all three output formats — basically your portfolio's kubectl cosplay.
+- **Contexts manager** (~40 min): clone `kubectl config use-context` / `get-contexts` backed by a YAML file. Viper reps.
+- **Interactive init** (~30 min): use the [survey](https://github.com/AlecAivazis/survey) library for an `init` wizard with arrow-key menus. Very shiny.
 
-**[06-networking](../06-networking/)** - HTTP servers, clients, gRPC, and network programming.
+---
+
+## 😵 Overwhelmed? The minimum viable module
+
+Quests 2 + 3 + the boss fight (skip `-o json/yaml` and Viper — just table output). A working `todo` CLI with add/list/done is a complete victory.
+
+---
+
+## 📚 If you want more
+
+- [Cobra docs](https://github.com/spf13/cobra) · [Viper docs](https://github.com/spf13/viper)
+- Read real source for fun: [gh CLI](https://github.com/cli/cli) is the cleanest Cobra codebase to explore
+- Shiny extras: [color](https://github.com/fatih/color) · [progressbar](https://github.com/schollz/progressbar)
+
+---
+
+## ➡️ Next up
+
+**[06-networking](../06-networking/)** — HTTP servers in 10 lines, a TCP chat server, and gRPC. Your CLIs are about to learn to talk to the internet.

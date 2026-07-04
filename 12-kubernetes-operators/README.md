@@ -1,129 +1,113 @@
-# Module 12: Kubernetes Operators
+# Module 12: Kubernetes Operators 🏆
 
-## Overview
+> **The pitch:** The final boss of the container saga. An operator = your own resource type (`kind: Application`!) + a controller that manages it. When you're done, `kubectl get applications` returns YOUR API, `kubectl apply` creates YOUR objects, and the cluster runs YOUR logic to make them real. This is how cert-manager, the Prometheus operator, and every database-on-K8s product works — and after Module 11, you're closer than you think.
 
-Operators extend Kubernetes to manage complex applications. This module covers building operators with the Operator SDK, defining Custom Resource Definitions (CRDs), and implementing the full operator pattern. You'll learn to encode operational knowledge into code.
+**⏱️ Total: ~7–9 hours in 25–40 min quests. The longest module — treat it like a season finale: several sittings, zero rush.**
 
-**Why this matters for Infrastructure Engineering:**
-- Operators automate Day-2 operations
-- CRDs extend Kubernetes API
-- Standard pattern for complex workloads
-- Used by databases, monitoring, service meshes
+**You need:** Module 11 (non-negotiable — Reconcile, CreateOrUpdate, owner refs, finalizers all star in this movie), your kind cluster.
 
 ---
 
-## Prerequisites
+## 🚀 Quick Win (10 minutes — scaffold a whole operator)
 
-- Completed [11-kubernetes-controllers](../11-kubernetes-controllers/)
-- Understanding of reconciliation pattern
-- Familiarity with Kubernetes API concepts
-
----
-
-## Learning Objectives
-
-By the end of this module, you will be able to:
-
-- [ ] Define Custom Resource Definitions
-- [ ] Generate CRD code with kubebuilder
-- [ ] Build operators with Operator SDK
-- [ ] Implement webhooks for validation
-- [ ] Handle upgrades and migrations
-- [ ] Package and deploy operators
-
----
-
-## Key Concepts
-
-### 1. CRD Basics
-
-```yaml
-# Example CRD definition
-apiVersion: apiextensions.k8s.io/v1
-kind: CustomResourceDefinition
-metadata:
-  name: applications.mycompany.com
-spec:
-  group: mycompany.com
-  versions:
-    - name: v1alpha1
-      served: true
-      storage: true
-      schema:
-        openAPIV3Schema:
-          type: object
-          properties:
-            spec:
-              type: object
-              properties:
-                replicas:
-                  type: integer
-                  minimum: 1
-                  maximum: 10
-                image:
-                  type: string
-              required:
-                - image
-            status:
-              type: object
-              properties:
-                ready:
-                  type: boolean
-                phase:
-                  type: string
-      subresources:
-        status: {}
-      additionalPrinterColumns:
-        - name: Replicas
-          type: integer
-          jsonPath: .spec.replicas
-        - name: Ready
-          type: boolean
-          jsonPath: .status.ready
-  scope: Namespaced
-  names:
-    plural: applications
-    singular: application
-    kind: Application
-    shortNames:
-      - app
-```
-
-### 2. Setting Up with Kubebuilder
+Kubebuilder generates the entire project skeleton. Watching it work is the quick win:
 
 ```bash
-# Install kubebuilder
+# install kubebuilder (one time):
 curl -L -o kubebuilder https://go.kubebuilder.io/dl/latest/$(go env GOOS)/$(go env GOARCH)
-chmod +x kubebuilder && mv kubebuilder /usr/local/bin/
+chmod +x kubebuilder && sudo mv kubebuilder /usr/local/bin/
 
-# Initialize project
-mkdir myoperator && cd myoperator
-kubebuilder init --domain mycompany.com --repo github.com/mycompany/myoperator
-
-# Create API (CRD + Controller)
+mkdir -p ~/go-quests/12/app-operator && cd ~/go-quests/12/app-operator
+kubebuilder init --domain quests.dev --repo quests.dev/app-operator
 kubebuilder create api --group apps --version v1alpha1 --kind Application
+# answer y to "Create Resource" and y to "Create Controller"
 
-# Generate manifests
-make manifests
-
-# Install CRDs
-make install
-
-# Run locally
-make run
+make install    # installs YOUR CRD into the cluster 😱
+kubectl get crds | grep quests
+kubectl api-resources | grep -i application
 ```
 
-### 3. Defining API Types
+**Your own type is now in the Kubernetes API**, sitting right there next to `pods` and `deployments`. It does nothing yet — that's the rest of the module — but the cluster already speaks your language. ✅
+
+> 🔁 **Back after a break?** `cd ~/go-quests/12/app-operator && make run` in one terminal, `kubectl get applications` in another, then next unticked box.
+
+---
+
+## 🗺️ Quest Map
+
+| Quest | Time | You get |
+|-------|------|---------|
+| 1. Design your API 🌟 | ~30 min | The Spec/Status of your very own kind |
+| 2. Validation markers | ~20 min | kubectl rejects bad specs — for free |
+| 3. The operator reconciler | ~40 min | Application → Deployment + Service, alive |
+| 4. Status & printer columns | ~25 min | `kubectl get apps` shows YOUR columns |
+| 5. Webhooks | ~35 min | Defaulting & validation at admission time |
+| 6. Testing with envtest | ~30 min | Ginkgo tests against a real API server |
+| 🏗️ Boss fight | ~2–3 hrs | Ship it: image, deploy, full demo |
+
+---
+
+## Quest 1: Design Your API 🌟 ⏱️ ~30 min
+
+**One sentence:** Your CRD is just Go structs with json tags — Spec is what users *want*, Status is what the world *is*, and you've been writing structs since Module 02.
+
+Edit `api/v1alpha1/application_types.go`:
 
 ```go
-// api/v1alpha1/application_types.go
-package v1alpha1
+type ApplicationSpec struct {
+    // The container image to run.
+    Image string `json:"image"`
 
-import (
-    metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-)
+    // How many replicas. Defaults to 1.
+    Replicas int32 `json:"replicas,omitempty"`
 
-// ApplicationSpec defines the desired state
+    // Environment variables for the app.
+    Env []EnvVar `json:"env,omitempty"`
+}
+
+type EnvVar struct {
+    Name  string `json:"name"`
+    Value string `json:"value"`
+}
+
+type ApplicationStatus struct {
+    Phase             string `json:"phase,omitempty"`             // Progressing | Running
+    Ready             bool   `json:"ready,omitempty"`
+    AvailableReplicas int32  `json:"availableReplicas,omitempty"`
+}
+```
+
+Then regenerate and reinstall — this is the loop you'll repeat all module:
+
+```bash
+make manifests && make install
+```
+
+**👐 Try it now:** After `make install`, apply your first Application:
+
+```yaml
+apiVersion: apps.quests.dev/v1alpha1
+kind: Application
+metadata:
+  name: hello
+spec:
+  image: nginx:1.25
+  replicas: 2
+```
+
+`kubectl get applications` shows it. It's *stored in etcd* like any first-class resource. It doesn't DO anything yet — patience, that's Quest 3.
+
+**🎯 Done when:** `kubectl describe application hello` prints your spec back at you and you feel a little unhinged (in a good way).
+
+- [ ] Quest 1 complete 🌟
+
+---
+
+## Quest 2: Validation Markers ⏱️ ~20 min
+
+**One sentence:** `+kubebuilder:` comments above fields become OpenAPI validation in your CRD — bad specs get rejected by the API server before your code ever runs.
+
+```go
 type ApplicationSpec struct {
     // +kubebuilder:validation:Required
     // +kubebuilder:validation:MinLength=1
@@ -137,270 +121,61 @@ type ApplicationSpec struct {
     // +kubebuilder:validation:Enum=ClusterIP;NodePort;LoadBalancer
     // +kubebuilder:default=ClusterIP
     ServiceType string `json:"serviceType,omitempty"`
-
-    // +optional
-    Env []EnvVar `json:"env,omitempty"`
-
-    // +optional
-    Resources *ResourceRequirements `json:"resources,omitempty"`
-}
-
-type EnvVar struct {
-    Name  string `json:"name"`
-    Value string `json:"value,omitempty"`
-
-    // +optional
-    ValueFrom *EnvVarSource `json:"valueFrom,omitempty"`
-}
-
-type EnvVarSource struct {
-    // +optional
-    SecretKeyRef *SecretKeySelector `json:"secretKeyRef,omitempty"`
-    // +optional
-    ConfigMapKeyRef *ConfigMapKeySelector `json:"configMapKeyRef,omitempty"`
-}
-
-type SecretKeySelector struct {
-    Name string `json:"name"`
-    Key  string `json:"key"`
-}
-
-type ConfigMapKeySelector struct {
-    Name string `json:"name"`
-    Key  string `json:"key"`
-}
-
-type ResourceRequirements struct {
-    // +optional
-    Limits ResourceList `json:"limits,omitempty"`
-    // +optional
-    Requests ResourceList `json:"requests,omitempty"`
-}
-
-type ResourceList struct {
-    CPU    string `json:"cpu,omitempty"`
-    Memory string `json:"memory,omitempty"`
-}
-
-// ApplicationStatus defines the observed state
-type ApplicationStatus struct {
-    // +optional
-    Phase string `json:"phase,omitempty"`
-
-    // +optional
-    Ready bool `json:"ready,omitempty"`
-
-    // +optional
-    AvailableReplicas int32 `json:"availableReplicas,omitempty"`
-
-    // +optional
-    Conditions []metav1.Condition `json:"conditions,omitempty"`
-
-    // +optional
-    ObservedGeneration int64 `json:"observedGeneration,omitempty"`
-}
-
-// +kubebuilder:object:root=true
-// +kubebuilder:subresource:status
-// +kubebuilder:printcolumn:name="Image",type=string,JSONPath=`.spec.image`
-// +kubebuilder:printcolumn:name="Replicas",type=integer,JSONPath=`.spec.replicas`
-// +kubebuilder:printcolumn:name="Ready",type=boolean,JSONPath=`.status.ready`
-// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-
-// Application is the Schema for the applications API
-type Application struct {
-    metav1.TypeMeta   `json:",inline"`
-    metav1.ObjectMeta `json:"metadata,omitempty"`
-
-    Spec   ApplicationSpec   `json:"spec,omitempty"`
-    Status ApplicationStatus `json:"status,omitempty"`
-}
-
-// +kubebuilder:object:root=true
-
-// ApplicationList contains a list of Application
-type ApplicationList struct {
-    metav1.TypeMeta `json:",inline"`
-    metav1.ListMeta `json:"metadata,omitempty"`
-    Items           []Application `json:"items"`
-}
-
-func init() {
-    SchemeBuilder.Register(&Application{}, &ApplicationList{})
 }
 ```
 
-### 4. Operator Reconciler
+Yes — comments that compile into API behavior. It's weird. Everyone finds it weird. It's also wonderful.
+
+**👐 Try it now:** Add the markers, `make manifests && make install`, then try to apply an Application with `replicas: 50`. Savor the rejection message. Try omitting `replicas` entirely and watch the default appear in `kubectl get -o yaml`.
+
+**🎯 Done when:** the API server bounces garbage input and fills in defaults without a single line of your runtime code.
+
+- [ ] Quest 2 complete
+
+---
+
+## Quest 3: The Operator Reconciler ⏱️ ~40 min — the heart of it
+
+**One sentence:** Reconcile reads your Application and makes a Deployment + Service exist to match it — Module 11's `CreateOrUpdate` + owner refs, pointed at your own type.
+
+In `internal/controller/application_controller.go`:
 
 ```go
-// controllers/application_controller.go
-package controllers
-
-import (
-    "context"
-    "fmt"
-
-    appsv1 "k8s.io/api/apps/v1"
-    corev1 "k8s.io/api/core/v1"
-    "k8s.io/apimachinery/pkg/api/errors"
-    metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-    "k8s.io/apimachinery/pkg/runtime"
-    "k8s.io/apimachinery/pkg/types"
-    ctrl "sigs.k8s.io/controller-runtime"
-    "sigs.k8s.io/controller-runtime/pkg/client"
-    "sigs.k8s.io/controller-runtime/pkg/log"
-
-    appsv1alpha1 "github.com/mycompany/myoperator/api/v1alpha1"
-)
-
-type ApplicationReconciler struct {
-    client.Client
-    Scheme *runtime.Scheme
-}
-
-// +kubebuilder:rbac:groups=apps.mycompany.com,resources=applications,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=apps.mycompany.com,resources=applications/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=apps.mycompany.com,resources=applications/finalizers,verbs=update
-// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
-
 func (r *ApplicationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-    logger := log.FromContext(ctx)
-
-    // Fetch the Application
     var app appsv1alpha1.Application
     if err := r.Get(ctx, req.NamespacedName, &app); err != nil {
         return ctrl.Result{}, client.IgnoreNotFound(err)
     }
 
-    logger.Info("Reconciling Application", "name", app.Name)
-
-    // Reconcile Deployment
-    deployment, err := r.reconcileDeployment(ctx, &app)
-    if err != nil {
-        return ctrl.Result{}, err
-    }
-
-    // Reconcile Service
-    if err := r.reconcileService(ctx, &app); err != nil {
-        return ctrl.Result{}, err
-    }
-
-    // Update status
-    app.Status.AvailableReplicas = deployment.Status.AvailableReplicas
-    app.Status.Ready = deployment.Status.ReadyReplicas == *deployment.Spec.Replicas
-    app.Status.ObservedGeneration = app.Generation
-
-    if app.Status.Ready {
-        app.Status.Phase = "Running"
-    } else {
-        app.Status.Phase = "Progressing"
-    }
-
-    if err := r.Status().Update(ctx, &app); err != nil {
-        return ctrl.Result{}, err
-    }
-
-    return ctrl.Result{}, nil
-}
-
-func (r *ApplicationReconciler) reconcileDeployment(ctx context.Context, app *appsv1alpha1.Application) (*appsv1.Deployment, error) {
+    // ── Deployment ──
     deployment := &appsv1.Deployment{
-        ObjectMeta: metav1.ObjectMeta{
-            Name:      app.Name,
-            Namespace: app.Namespace,
-        },
+        ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace},
     }
-
-    result, err := ctrl.CreateOrUpdate(ctx, r.Client, deployment, func() error {
-        labels := map[string]string{
-            "app.kubernetes.io/name":       app.Name,
-            "app.kubernetes.io/managed-by": "application-operator",
-        }
-
+    _, err := ctrl.CreateOrUpdate(ctx, r.Client, deployment, func() error {
+        labels := map[string]string{"app.kubernetes.io/name": app.Name}
         deployment.Spec = appsv1.DeploymentSpec{
             Replicas: &app.Spec.Replicas,
-            Selector: &metav1.LabelSelector{
-                MatchLabels: labels,
-            },
+            Selector: &metav1.LabelSelector{MatchLabels: labels},
             Template: corev1.PodTemplateSpec{
-                ObjectMeta: metav1.ObjectMeta{
-                    Labels: labels,
-                },
+                ObjectMeta: metav1.ObjectMeta{Labels: labels},
                 Spec: corev1.PodSpec{
-                    Containers: []corev1.Container{
-                        {
-                            Name:  "app",
-                            Image: app.Spec.Image,
-                            Ports: []corev1.ContainerPort{
-                                {ContainerPort: 8080},
-                            },
-                            Env: r.buildEnvVars(app),
-                        },
-                    },
+                    Containers: []corev1.Container{{
+                        Name:  "app",
+                        Image: app.Spec.Image,
+                        Ports: []corev1.ContainerPort{{ContainerPort: 8080}},
+                    }},
                 },
             },
         }
-
-        return ctrl.SetControllerReference(app, deployment, r.Scheme)
+        return ctrl.SetControllerReference(&app, deployment, r.Scheme)
     })
-
     if err != nil {
-        return nil, err
+        return ctrl.Result{}, err
     }
 
-    log.FromContext(ctx).Info("Deployment reconciled", "result", result)
-    return deployment, nil
-}
+    // ── Service ── (same shape — write this one yourself)
 
-func (r *ApplicationReconciler) reconcileService(ctx context.Context, app *appsv1alpha1.Application) error {
-    service := &corev1.Service{
-        ObjectMeta: metav1.ObjectMeta{
-            Name:      app.Name,
-            Namespace: app.Namespace,
-        },
-    }
-
-    _, err := ctrl.CreateOrUpdate(ctx, r.Client, service, func() error {
-        service.Spec = corev1.ServiceSpec{
-            Selector: map[string]string{
-                "app.kubernetes.io/name": app.Name,
-            },
-            Ports: []corev1.ServicePort{
-                {
-                    Port:       80,
-                    TargetPort: intstr.FromInt(8080),
-                },
-            },
-            Type: corev1.ServiceType(app.Spec.ServiceType),
-        }
-
-        return ctrl.SetControllerReference(app, service, r.Scheme)
-    })
-
-    return err
-}
-
-func (r *ApplicationReconciler) buildEnvVars(app *appsv1alpha1.Application) []corev1.EnvVar {
-    var envVars []corev1.EnvVar
-    for _, e := range app.Spec.Env {
-        envVar := corev1.EnvVar{Name: e.Name}
-        if e.Value != "" {
-            envVar.Value = e.Value
-        } else if e.ValueFrom != nil {
-            envVar.ValueFrom = &corev1.EnvVarSource{}
-            if e.ValueFrom.SecretKeyRef != nil {
-                envVar.ValueFrom.SecretKeyRef = &corev1.SecretKeySelector{
-                    LocalObjectReference: corev1.LocalObjectReference{
-                        Name: e.ValueFrom.SecretKeyRef.Name,
-                    },
-                    Key: e.ValueFrom.SecretKeyRef.Key,
-                }
-            }
-        }
-        envVars = append(envVars, envVar)
-    }
-    return envVars
+    return ctrl.Result{}, nil
 }
 
 func (r *ApplicationReconciler) SetupWithManager(mgr ctrl.Manager) error {
@@ -412,471 +187,161 @@ func (r *ApplicationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 }
 ```
 
-### 5. Validating Webhooks
+(Also add the `+kubebuilder:rbac:` markers for deployments/services above Reconcile — kubebuilder scaffolds examples.)
+
+**👐 Try it now:** `make run`, then apply your `hello` Application. Now: `kubectl get deployments` — there it is. `kubectl get pods` — two nginx pods, conjured by YOUR operator from YOUR resource. Change `replicas: 2` → `4` in the Application, re-apply, watch pods multiply.
+
+**🎯 Done when:** editing your Application resource causes real pods to appear and disappear. Sit with that for a second — you extended Kubernetes.
+
+- [ ] Quest 3 complete
+
+---
+
+## Quest 4: Status & Printer Columns ⏱️ ~25 min
+
+**One sentence:** Write the observed truth into `.status` via the status subresource, then teach `kubectl get` to display it.
 
 ```go
-// api/v1alpha1/application_webhook.go
-package v1alpha1
-
-import (
-    "k8s.io/apimachinery/pkg/runtime"
-    ctrl "sigs.k8s.io/controller-runtime"
-    logf "sigs.k8s.io/controller-runtime/pkg/log"
-    "sigs.k8s.io/controller-runtime/pkg/webhook"
-)
-
-var applicationlog = logf.Log.WithName("application-resource")
-
-func (r *Application) SetupWebhookWithManager(mgr ctrl.Manager) error {
-    return ctrl.NewWebhookManagedBy(mgr).
-        For(r).
-        Complete()
+// At the end of Reconcile:
+app.Status.AvailableReplicas = deployment.Status.AvailableReplicas
+app.Status.Ready = deployment.Status.ReadyReplicas == *deployment.Spec.Replicas
+if app.Status.Ready {
+    app.Status.Phase = "Running"
+} else {
+    app.Status.Phase = "Progressing"
 }
+if err := r.Status().Update(ctx, &app); err != nil {   // status has its own Update!
+    return ctrl.Result{}, err
+}
+```
 
-// +kubebuilder:webhook:path=/mutate-apps-mycompany-com-v1alpha1-application,mutating=true,failurePolicy=fail,sideEffects=None,groups=apps.mycompany.com,resources=applications,verbs=create;update,versions=v1alpha1,name=mapplication.kb.io,admissionReviewVersions=v1
+And above the `Application` struct:
 
-var _ webhook.Defaulter = &Application{}
+```go
+// +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Image",type=string,JSONPath=`.spec.image`
+// +kubebuilder:printcolumn:name="Ready",type=boolean,JSONPath=`.status.ready`
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+```
 
-// Default implements webhook.Defaulter
+**👐 Try it now:** `make manifests && make install && make run`, apply an app, then watch `kubectl get applications` flip from `Progressing` to `Running` as pods come up. Custom columns in kubectl output = peak "my tool looks official" energy.
+
+**🎯 Done when:** `kubectl get apps` (add a `shortName`! marker: `+kubebuilder:resource:shortName=app`) shows a status dashboard you designed.
+
+- [ ] Quest 4 complete
+
+---
+
+## Quest 5: Webhooks ⏱️ ~35 min
+
+**One sentence:** Admission webhooks let your code run *while* kubectl apply is happening — defaulting fills in blanks, validation says no to nonsense that markers can't catch.
+
+```bash
+kubebuilder create webhook --group apps --version v1alpha1 --kind Application --defaulting --programmatic-validation
+```
+
+```go
+// Defaulting — runs on every create/update, before storage:
 func (r *Application) Default() {
-    applicationlog.Info("default", "name", r.Name)
-
-    // Set defaults
     if r.Spec.Replicas == 0 {
         r.Spec.Replicas = 1
     }
-    if r.Spec.ServiceType == "" {
-        r.Spec.ServiceType = "ClusterIP"
-    }
-
-    // Add default labels
-    if r.Labels == nil {
-        r.Labels = make(map[string]string)
-    }
-    r.Labels["app.kubernetes.io/managed-by"] = "application-operator"
 }
 
-// +kubebuilder:webhook:path=/validate-apps-mycompany-com-v1alpha1-application,mutating=false,failurePolicy=fail,sideEffects=None,groups=apps.mycompany.com,resources=applications,verbs=create;update;delete,versions=v1alpha1,name=vapplication.kb.io,admissionReviewVersions=v1
-
-var _ webhook.Validator = &Application{}
-
-// ValidateCreate implements webhook.Validator
-func (r *Application) ValidateCreate() error {
-    applicationlog.Info("validate create", "name", r.Name)
-    return r.validateApplication()
-}
-
-// ValidateUpdate implements webhook.Validator
-func (r *Application) ValidateUpdate(old runtime.Object) error {
-    applicationlog.Info("validate update", "name", r.Name)
-
-    oldApp := old.(*Application)
-
-    // Prevent image change if not allowed
-    if oldApp.Spec.Image != r.Spec.Image {
-        // Add validation logic
-    }
-
-    return r.validateApplication()
-}
-
-// ValidateDelete implements webhook.Validator
-func (r *Application) ValidateDelete() error {
-    applicationlog.Info("validate delete", "name", r.Name)
-    return nil
-}
-
-func (r *Application) validateApplication() error {
-    var allErrs field.ErrorList
-
-    // Validate image format
+// Validation — cross-field logic markers can't express:
+func (r *Application) ValidateCreate() (admission.Warnings, error) {
     if !strings.Contains(r.Spec.Image, ":") {
-        allErrs = append(allErrs, field.Invalid(
-            field.NewPath("spec").Child("image"),
-            r.Spec.Image,
-            "image must include a tag",
-        ))
+        return nil, fmt.Errorf("spec.image %q must include an explicit tag (no :latest surprises)", r.Spec.Image)
     }
+    return nil, nil
+}
+```
 
-    // Validate replicas
-    if r.Spec.Replicas < 1 || r.Spec.Replicas > 10 {
-        allErrs = append(allErrs, field.Invalid(
-            field.NewPath("spec").Child("replicas"),
-            r.Spec.Replicas,
-            "replicas must be between 1 and 10",
-        ))
+Heads-up: webhooks need TLS certs, which is friction on a local cluster. **Totally acceptable path:** write the webhook code, understand it deeply, and test it via envtest (Quest 6) instead of wiring cert-manager into kind today. Knowing *what* webhooks do matters more than local TLS plumbing.
+
+**🎯 Done when:** you can say when to use a marker (simple per-field rules) vs a webhook (defaults with logic, cross-field validation, anything computed).
+
+- [ ] Quest 5 complete
+
+---
+
+## Quest 6: Testing with envtest ⏱️ ~30 min
+
+**One sentence:** envtest boots a real API server + etcd for your tests, so you assert "creating an Application produces a Deployment" against the genuine article.
+
+Kubebuilder already scaffolded the suite. The Ginkgo style is new but readable:
+
+```go
+It("should create a Deployment for an Application", func() {
+    app := &appsv1alpha1.Application{
+        ObjectMeta: metav1.ObjectMeta{Name: "test-app", Namespace: "default"},
+        Spec:       appsv1alpha1.ApplicationSpec{Image: "nginx:1.25", Replicas: 2},
     }
+    Expect(k8sClient.Create(ctx, app)).To(Succeed())
 
-    if len(allErrs) == 0 {
-        return nil
-    }
+    deployment := &appsv1.Deployment{}
+    Eventually(func() error {                      // async assertion — the key trick
+        return k8sClient.Get(ctx, types.NamespacedName{
+            Name: "test-app", Namespace: "default"}, deployment)
+    }, 10*time.Second, 250*time.Millisecond).Should(Succeed())
 
-    return apierrors.NewInvalid(
-        schema.GroupKind{Group: "apps.mycompany.com", Kind: "Application"},
-        r.Name, allErrs,
-    )
-}
-```
-
-### 6. API Versioning
-
-```go
-// api/v1alpha1/application_conversion.go
-package v1alpha1
-
-// Hub marks this version as the storage version
-func (*Application) Hub() {}
-```
-
-```go
-// api/v1beta1/application_types.go
-package v1beta1
-
-// v1beta1 has different structure
-
-type ApplicationSpec struct {
-    Image    string `json:"image"`
-    Replicas int32  `json:"replicas,omitempty"`
-
-    // New field in v1beta1
-    Port int32 `json:"port,omitempty"`
-}
-```
-
-```go
-// api/v1beta1/application_conversion.go
-package v1beta1
-
-import (
-    "sigs.k8s.io/controller-runtime/pkg/conversion"
-    v1alpha1 "github.com/mycompany/myoperator/api/v1alpha1"
-)
-
-// ConvertTo converts this v1beta1 to the Hub version (v1alpha1)
-func (src *Application) ConvertTo(dstRaw conversion.Hub) error {
-    dst := dstRaw.(*v1alpha1.Application)
-
-    dst.ObjectMeta = src.ObjectMeta
-    dst.Spec.Image = src.Spec.Image
-    dst.Spec.Replicas = src.Spec.Replicas
-    // Handle new fields...
-
-    return nil
-}
-
-// ConvertFrom converts from the Hub version (v1alpha1) to this version
-func (dst *Application) ConvertFrom(srcRaw conversion.Hub) error {
-    src := srcRaw.(*v1alpha1.Application)
-
-    dst.ObjectMeta = src.ObjectMeta
-    dst.Spec.Image = src.Spec.Image
-    dst.Spec.Replicas = src.Spec.Replicas
-    dst.Spec.Port = 8080 // Default for new field
-
-    return nil
-}
-```
-
-### 7. Testing Operators
-
-```go
-// controllers/application_controller_test.go
-package controllers
-
-import (
-    "context"
-    "time"
-
-    . "github.com/onsi/ginkgo/v2"
-    . "github.com/onsi/gomega"
-    appsv1 "k8s.io/api/apps/v1"
-    corev1 "k8s.io/api/core/v1"
-    metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-    "k8s.io/apimachinery/pkg/types"
-
-    appsv1alpha1 "github.com/mycompany/myoperator/api/v1alpha1"
-)
-
-var _ = Describe("Application Controller", func() {
-    const (
-        AppName      = "test-app"
-        AppNamespace = "default"
-        AppImage     = "nginx:1.21"
-        timeout      = time.Second * 10
-        interval     = time.Millisecond * 250
-    )
-
-    Context("When creating an Application", func() {
-        It("Should create a Deployment", func() {
-            ctx := context.Background()
-
-            // Create Application
-            app := &appsv1alpha1.Application{
-                ObjectMeta: metav1.ObjectMeta{
-                    Name:      AppName,
-                    Namespace: AppNamespace,
-                },
-                Spec: appsv1alpha1.ApplicationSpec{
-                    Image:    AppImage,
-                    Replicas: 2,
-                },
-            }
-            Expect(k8sClient.Create(ctx, app)).Should(Succeed())
-
-            // Verify Deployment is created
-            deploymentKey := types.NamespacedName{Name: AppName, Namespace: AppNamespace}
-            createdDeployment := &appsv1.Deployment{}
-
-            Eventually(func() bool {
-                err := k8sClient.Get(ctx, deploymentKey, createdDeployment)
-                return err == nil
-            }, timeout, interval).Should(BeTrue())
-
-            Expect(*createdDeployment.Spec.Replicas).Should(Equal(int32(2)))
-            Expect(createdDeployment.Spec.Template.Spec.Containers[0].Image).Should(Equal(AppImage))
-        })
-
-        It("Should create a Service", func() {
-            ctx := context.Background()
-
-            serviceKey := types.NamespacedName{Name: AppName, Namespace: AppNamespace}
-            createdService := &corev1.Service{}
-
-            Eventually(func() bool {
-                err := k8sClient.Get(ctx, serviceKey, createdService)
-                return err == nil
-            }, timeout, interval).Should(BeTrue())
-
-            Expect(createdService.Spec.Type).Should(Equal(corev1.ServiceTypeClusterIP))
-        })
-    })
-
-    Context("When updating an Application", func() {
-        It("Should update the Deployment replicas", func() {
-            ctx := context.Background()
-
-            // Get Application
-            appKey := types.NamespacedName{Name: AppName, Namespace: AppNamespace}
-            app := &appsv1alpha1.Application{}
-            Expect(k8sClient.Get(ctx, appKey, app)).Should(Succeed())
-
-            // Update replicas
-            app.Spec.Replicas = 3
-            Expect(k8sClient.Update(ctx, app)).Should(Succeed())
-
-            // Verify Deployment is updated
-            deployment := &appsv1.Deployment{}
-            Eventually(func() int32 {
-                k8sClient.Get(ctx, appKey, deployment)
-                return *deployment.Spec.Replicas
-            }, timeout, interval).Should(Equal(int32(3)))
-        })
-    })
-
-    Context("When deleting an Application", func() {
-        It("Should delete owned resources", func() {
-            ctx := context.Background()
-
-            // Delete Application
-            app := &appsv1alpha1.Application{}
-            appKey := types.NamespacedName{Name: AppName, Namespace: AppNamespace}
-            Expect(k8sClient.Get(ctx, appKey, app)).Should(Succeed())
-            Expect(k8sClient.Delete(ctx, app)).Should(Succeed())
-
-            // Verify Deployment is deleted
-            deployment := &appsv1.Deployment{}
-            Eventually(func() bool {
-                err := k8sClient.Get(ctx, appKey, deployment)
-                return errors.IsNotFound(err)
-            }, timeout, interval).Should(BeTrue())
-        })
-    })
+    Expect(*deployment.Spec.Replicas).To(Equal(int32(2)))
 })
 ```
 
-### 8. Packaging and Distribution
+**👐 Try it now:** `make test` runs the scaffolded suite. Add the test above (wire your reconciler into the suite's manager — the Kubebuilder book's testing chapter shows the 5 lines). Watch it pass against a real, temporary API server.
 
-```bash
-# Build and push operator image
-make docker-build docker-push IMG=myregistry/myoperator:v1.0.0
+**🎯 Done when:** `make test` is green with at least one meaningful reconcile assertion of yours in it.
 
-# Generate bundle for OLM
-make bundle IMG=myregistry/myoperator:v1.0.0
-
-# Build bundle image
-make bundle-build bundle-push BUNDLE_IMG=myregistry/myoperator-bundle:v1.0.0
-
-# Generate Helm chart (optional)
-kubebuilder edit --plugins=helm/v1-alpha
-
-# Deploy with kustomize
-make deploy IMG=myregistry/myoperator:v1.0.0
-```
-
-```yaml
-# config/manager/manager.yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: controller-manager
-  namespace: system
-spec:
-  selector:
-    matchLabels:
-      control-plane: controller-manager
-  replicas: 1
-  template:
-    spec:
-      containers:
-      - name: manager
-        image: controller:latest
-        args:
-        - --leader-elect
-        resources:
-          limits:
-            cpu: 200m
-            memory: 100Mi
-          requests:
-            cpu: 100m
-            memory: 20Mi
-```
+- [ ] Quest 6 complete
 
 ---
 
-## Hands-on Exercises
+## 🏗️ Boss Fight: Ship It ⏱️ ~2–3 hrs
 
-### Exercise 1: Simple Database Operator
-Create an operator for a simple database:
-1. Define Database CRD
-2. Create StatefulSet
-3. Create headless Service
-4. Manage credentials Secret
+The finale isn't more features — it's making your operator a *deployable artifact* and doing the full dress rehearsal.
 
-### Exercise 2: Webhook Implementation
-Add webhooks to your operator:
-1. Default values
-2. Validate configuration
-3. Prevent dangerous operations
+**The spec:**
+1. Add one real feature: `spec.env` gets wired into the Deployment's container env (Quest 3 muscle)
+2. Finalizer (Module 11 Quest 6): on Application delete, log a "goodbye <name>" — standing in for real external cleanup
+3. `make docker-build IMG=app-operator:v0.1.0` and load it into kind: `kind load docker-image app-operator:v0.1.0`
+4. `make deploy IMG=app-operator:v0.1.0` — your operator now runs IN the cluster as a pod, like a real product
+5. **The demo (record it):** apply an Application → pods appear → scale it → update image → `kubectl get apps` shows live status → delete → everything cleans up
+6. Write a README for the operator repo with the demo YAML. Future employers read these.
 
-### Exercise 3: Multi-Version API
-Implement API versioning:
-1. Create v1alpha1 and v1beta1
-2. Add conversion webhooks
-3. Migrate existing resources
+**Session split:** ① env feature + finalizer, ② image build + in-cluster deploy (expect RBAC paper cuts; the scaffolded manifests handle most), ③ demo + README.
 
-### Exercise 4: Operator Testing
-Write comprehensive tests:
-1. Unit tests for reconciler
-2. Integration tests with envtest
-3. E2E tests with real cluster
+**🎯 Done when:** the operator manages Applications while running *inside* the cluster, with your laptop's `make run` shut off. Fully autonomous. Yours.
 
-### Exercise 5: Operator Packaging
-Package your operator:
-1. Build container image
-2. Create OLM bundle
-3. Deploy to cluster
+- [ ] 🏆 **FINAL BOSS DOWN** — **commit:** `git commit -am "Module 12: I extended Kubernetes itself 🏆☸️"` — and seriously, celebrate. Under 1% of engineers who use Kubernetes have ever built an operator.
 
 ---
 
-## Mini-Projects
+## 🧪 Optional Side Quests (post-game content)
 
-### Project 1: Cache Operator
-Build a Redis/Memcached operator.
-
-**Requirements:**
-- Multiple instances
-- Replication setup
-- Automatic failover
-- Metrics export
-- Backup/restore
-
-### Project 2: Certificate Operator
-Create a certificate management operator.
-
-**Requirements:**
-- Certificate requests
-- Auto-renewal
-- Multiple issuers
-- Secret management
-- Webhook for injection
-
-### Project 3: Tenant Operator
-Build a multi-tenant namespace operator.
-
-**Requirements:**
-- Tenant CRD
-- Namespace creation
-- Resource quotas
-- Network policies
-- RBAC setup
-
-### Project 4: Scheduled Job Operator
-Create an enhanced CronJob operator.
-
-**Requirements:**
-- Complex schedules
-- Job dependencies
-- Retry policies
-- Notifications
-- History management
+- **Multi-version API** (~60 min): add `v1beta1` with a new field + conversion functions. The enterprise skill.
+- **Read a real one** (~45 min): skim [cert-manager](https://github.com/cert-manager/cert-manager)'s controllers. You will UNDERSTAND them now. That feeling is the whole curriculum paying off.
+- **Tenant operator** (~2 hrs): `kind: Tenant` → namespace + quota + RBAC. Interview-story material.
 
 ---
 
-## Resources
+## 😵 Overwhelmed? The minimum viable module
 
-### Official Documentation
-- [Operator SDK](https://sdk.operatorframework.io/)
-- [Kubebuilder Book](https://book.kubebuilder.io/)
-- [OLM](https://olm.operatorframework.io/)
-
-### Examples
-- [prometheus-operator](https://github.com/prometheus-operator/prometheus-operator)
-- [cert-manager](https://github.com/cert-manager/cert-manager)
-- [strimzi-kafka-operator](https://github.com/strimzi/strimzi-kafka-operator)
-
-### Videos
-- [Writing a Kubernetes Operator - KubeCon](https://www.youtube.com/watch?v=89PdRvRUcPU)
+Quests 1, 3, 4 + boss step 5's demo with `make run` (skip in-cluster deploy). A CRD + working reconciler + status IS an operator — the packaging is production polish you can add any time.
 
 ---
 
-## Checklist
+## 📚 If you want more
 
-### CRD Design
-- [ ] Define spec fields
-- [ ] Define status fields
-- [ ] Add validation markers
-- [ ] Add printer columns
-- [ ] Document API
-
-### Controller
-- [ ] Implement Reconcile
-- [ ] Handle all resources
-- [ ] Update status
-- [ ] Set owner references
-- [ ] Use finalizers
-
-### Webhooks
-- [ ] Defaulting webhook
-- [ ] Validating webhook
-- [ ] Test webhooks
-- [ ] Configure certificates
-
-### Testing
-- [ ] Unit tests
-- [ ] Integration tests
-- [ ] E2E tests
-- [ ] Webhook tests
-
-### Packaging
-- [ ] Build image
-- [ ] Create manifests
-- [ ] OLM bundle
-- [ ] Documentation
+- [Kubebuilder Book](https://book.kubebuilder.io/) — your primary companion here; the CronJob tutorial is this module's story in long form
+- [Operator SDK](https://sdk.operatorframework.io/) — kubebuilder's enterprise cousin (OLM packaging)
+- Real operators to study: [prometheus-operator](https://github.com/prometheus-operator/prometheus-operator) · [strimzi](https://github.com/strimzi/strimzi-kafka-operator)
 
 ---
 
-## Next Steps
+## ➡️ Next up
 
-Congratulations on completing Part 3: Containers & Orchestration! Move on to:
+🎉🎉 **Part 3 complete. You build the things that run the cloud.** What's left is power-ups:
 
-**[13-prometheus-observability](../13-prometheus-observability/)** - Metrics, monitoring, and observability.
+**[13-prometheus-observability](../13-prometheus-observability/)** — give your creations eyes: metrics, dashboards, alerts. Lighter than this module, with pretty graphs as the reward.

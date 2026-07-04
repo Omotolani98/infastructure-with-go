@@ -1,222 +1,175 @@
-# Go for Infrastructure Engineering - Learning Roadmap
+# Go for Infrastructure Engineering 🚀
 
-A comprehensive, hands-on curriculum to master Go for infrastructure engineering, Kubernetes development, and cloud-native systems.
+> **The goal:** You, writing the same kind of Go code that powers Docker, Kubernetes, and Terraform. Not someday. In small, fun chunks, starting today.
 
-## Roadmap Overview
-
-```
-                    ┌─────────────────────────────────────────────────────────────┐
-                    │                    LEARNING PATH                            │
-                    └─────────────────────────────────────────────────────────────┘
-                                              │
-         ┌────────────────────────────────────┼────────────────────────────────────┐
-         │                                    │                                    │
-         ▼                                    ▼                                    ▼
-┌─────────────────┐              ┌─────────────────────┐              ┌─────────────────┐
-│  PART 1         │              │  PART 2             │              │  PART 3         │
-│  Go Foundations │──────────────│  Systems            │──────────────│  Containers &   │
-│  (01-04)        │              │  Programming (05-08)│              │  K8s (09-12)    │
-└─────────────────┘              └─────────────────────┘              └─────────────────┘
-         │                                    │                                    │
-         │                                    │                                    │
-         └────────────────────────────────────┼────────────────────────────────────┘
-                                              │
-                                              ▼
-                              ┌───────────────────────────────┐
-                              │  PART 4                       │
-                              │  Infrastructure Tooling       │
-                              │  (13-15)                      │
-                              └───────────────────────────────┘
-                                              │
-                                              ▼
-                              ┌───────────────────────────────┐
-                              │  CAPSTONE PROJECTS            │
-                              └───────────────────────────────┘
-```
-
-## Module Structure
-
-### Part 1: Go Foundations
-| Module | Topic | Key Skills |
-|--------|-------|------------|
-| [01-go-fundamentals](./01-go-fundamentals/) | Language Basics | Variables, types, functions, control flow |
-| [02-go-intermediate](./02-go-intermediate/) | Advanced Concepts | Structs, interfaces, error handling, packages |
-| [03-concurrency](./03-concurrency/) | Concurrent Programming | Goroutines, channels, sync primitives |
-| [04-testing](./04-testing/) | Testing & Quality | Unit tests, benchmarks, mocks, coverage |
-
-### Part 2: Systems Programming
-| Module | Topic | Key Skills |
-|--------|-------|------------|
-| [05-cli-tools](./05-cli-tools/) | CLI Development | Cobra, Viper, argument parsing, config |
-| [06-networking](./06-networking/) | Network Programming | HTTP, TCP/UDP, gRPC, protocols |
-| [07-file-system-os](./07-file-system-os/) | OS Interactions | File I/O, processes, signals, syscalls |
-| [08-databases](./08-databases/) | Data Persistence | PostgreSQL, Redis, etcd, migrations |
-
-### Part 3: Containers & Orchestration
-| Module | Topic | Key Skills |
-|--------|-------|------------|
-| [09-docker-containers](./09-docker-containers/) | Container Tech | Docker SDK, images, runtime |
-| [10-kubernetes-basics](./10-kubernetes-basics/) | K8s Fundamentals | Architecture, client-go, API |
-| [11-kubernetes-controllers](./11-kubernetes-controllers/) | Controller Development | controller-runtime, reconciliation |
-| [12-kubernetes-operators](./12-kubernetes-operators/) | Operator Patterns | Operator SDK, CRDs, webhooks |
-
-### Part 4: Infrastructure Tooling
-| Module | Topic | Key Skills |
-|--------|-------|------------|
-| [13-prometheus-observability](./13-prometheus-observability/) | Observability | Metrics, instrumentation, alerting |
-| [14-terraform-pulumi](./14-terraform-pulumi/) | Infrastructure as Code | Providers, plugins, state |
-| [15-service-mesh](./15-service-mesh/) | Service Mesh | Istio, Envoy, xDS, WASM |
-
-### Capstone
-| Module | Topic |
-|--------|-------|
-| [projects](./projects/) | Real-world projects combining all skills |
+This is a hands-on curriculum rebuilt for **brains that need momentum, not marathons**. Every module gives you something running in the first 5 minutes, breaks work into 15–25 minute quests, and tells you exactly when you're done.
 
 ---
 
-## Prerequisites
+## ⚡ Start RIGHT NOW (2 minutes)
 
-Before starting this roadmap, you should have:
-
-- [ ] Basic programming experience (any language)
-- [ ] Familiarity with the command line/terminal
-- [ ] Git basics (clone, commit, push, pull)
-- [ ] Understanding of basic networking concepts (HTTP, TCP/IP)
-- [ ] A Linux or macOS environment (or WSL2 on Windows)
-
-## Development Setup
-
-### Required Tools
+Don't read the rest of this page yet. Do this first:
 
 ```bash
-# Install Go (1.21+ recommended)
-# macOS
-brew install go
-
-# Linux
-wget https://go.dev/dl/go1.21.5.linux-amd64.tar.gz
-sudo tar -C /usr/local -xzf go1.21.5.linux-amd64.tar.gz
-export PATH=$PATH:/usr/local/go/bin
-
-# Verify installation
+# Got Go? (any version 1.21+ is fine)
 go version
+
+# No? One line:
+# macOS:  brew install go
+# Linux:  sudo snap install go --classic   (or see go.dev/dl)
 ```
 
-### Recommended IDE Setup
-
-1. **VS Code** with Go extension
-   - Install VS Code
-   - Install "Go" extension by Go Team at Google
-   - Install Go tools: `Ctrl+Shift+P` -> "Go: Install/Update Tools"
-
-2. **GoLand** (JetBrains)
-   - Full-featured Go IDE
-   - Free for students/open source
-
-### Essential Go Tools
+Then run your first program without even creating a file:
 
 ```bash
-# Install common tools
-go install golang.org/x/tools/gopls@latest          # Language server
-go install github.com/go-delve/delve/cmd/dlv@latest # Debugger
-go install golang.org/x/lint/golint@latest          # Linter
-go install honnef.co/go/tools/cmd/staticcheck@latest # Static analysis
+cat << 'EOF' > /tmp/hello.go
+package main
+
+import "fmt"
+
+func main() {
+    fmt.Println("I'm learning the language that runs Kubernetes. 😤")
+}
+EOF
+go run /tmp/hello.go
+```
+
+**Did it print? Congratulations, you've started.** Starting is the hardest part and it's already behind you. Now go open [Module 01](./01-go-fundamentals/) and do its 5-minute quick win — or keep reading to see how this whole thing works.
+
+---
+
+## 🧠 The ADHD Operating Manual (read this once)
+
+This curriculum is designed around a few rules. They're not suggestions — they're the system:
+
+### Rule 1: Sessions, not weeks
+There is **no schedule** here. No "Week 3-4". A "session" is 15–25 minutes of doing one quest. Some days you'll do three sessions, some weeks you'll do zero. **Both are fine.** The only failure state is deleting the repo.
+
+### Rule 2: The 25-minute contract
+Never plan to sit down for "a few hours of studying." That plan dies every time. Instead:
+1. Set a timer for 25 minutes.
+2. Do ONE quest (each module lists them with time estimates).
+3. When the timer rings, you're allowed to stop — **even mid-sentence**. Tick the box, close the laptop, feel good.
+
+If you hit hyperfocus and want to keep going? Great, ride the wave. But you never *owe* more than 25 minutes.
+
+### Rule 3: The re-entry ritual (for when you vanish for 2 weeks)
+You *will* disappear for a while at some point. That's not falling off the wagon — it's just how it goes. When you come back:
+1. **Do NOT restart from Module 01.** Restarting from the beginning is how people do Module 01 five times and quit. You still know what a variable is.
+2. Open the last module you touched, find the last unticked box.
+3. Do the module's "🚀 Quick Win" again as a warm-up (it takes 5 minutes and reminds your hands what Go feels like).
+4. Continue from the unticked box.
+
+### Rule 4: Boredom is a signal, not a sin
+Bored of a module? You have official permission to:
+- **Skip to the mini-project** and learn the concepts by getting stuck.
+- **Jump ahead** to a shinier module (the "Minimum Path" below shows what actually depends on what).
+- **Switch modules entirely.** Half-finished modules are fine. This is a video game with side quests, not a novel.
+
+### Rule 5: Tick the boxes
+Every module has small checkboxes. Ticking a box after 20 minutes of work is a real, physical dopamine hit — do not skip it. Commit the ticked README to git. Your commit history becomes your streak tracker, and streaks feel *good*:
+
+```bash
+git add -A && git commit -m "Module 03: survived channels ✅"
 ```
 
 ---
 
-## How to Use This Repository
-
-### 1. Follow the Modules in Order
-Each module builds on previous knowledge. Start with `01-go-fundamentals` and progress sequentially.
-
-### 2. Complete All Exercises
-Each module contains:
-- **Concepts**: Read and understand the theory
-- **Exercises**: Hands-on coding challenges
-- **Mini-Projects**: Practical applications
-- **Checklist**: Track your progress
-
-### 3. Build Your Own Code
-Create your solutions in each module folder:
-```
-01-go-fundamentals/
-├── README.md
-├── exercises/
-│   └── your-solutions-here/
-└── projects/
-    └── your-projects-here/
-```
-
-### 4. Track Your Progress
-Use the checkboxes in each README to mark completed topics.
-
----
-
-## Recommended Learning Order
+## 🗺️ The World Map
 
 ```
-Week 1-2:   01-go-fundamentals     → Get comfortable with Go syntax
-Week 3-4:   02-go-intermediate     → Master structs, interfaces, errors
-Week 5-6:   03-concurrency         → Understand goroutines & channels
-Week 7:     04-testing             → Write testable, quality code
-
-Week 8-9:   05-cli-tools           → Build real command-line tools
-Week 10:    06-networking          → HTTP servers, clients, gRPC
-Week 11:    07-file-system-os      → System interactions
-Week 12:    08-databases           → Data persistence patterns
-
-Week 13-14: 09-docker-containers   → Container fundamentals
-Week 15-16: 10-kubernetes-basics   → K8s architecture & client-go
-Week 17-18: 11-kubernetes-controllers → Build your first controller
-Week 19-20: 12-kubernetes-operators → Full operator development
-
-Week 21:    13-prometheus-observability → Metrics & monitoring
-Week 22:    14-terraform-pulumi    → Infrastructure as Code
-Week 23:    15-service-mesh        → Advanced networking
-
-Week 24+:   projects/              → Capstone projects
+ PART 1: LEARN THE WEAPON        PART 2: FIGHT REAL SYSTEMS      PART 3: THE CONTAINER SAGA
+ ┌──────────────────────┐        ┌──────────────────────┐        ┌──────────────────────┐
+ │ 01 Go Fundamentals   │        │ 05 CLI Tools ⭐      │        │ 09 Docker            │
+ │ 02 Go Intermediate   │  ───▶  │ 06 Networking        │  ───▶  │ 10 Kubernetes Basics │
+ │ 03 Concurrency 🔥    │        │ 07 Files & OS        │        │ 11 K8s Controllers   │
+ │ 04 Testing           │        │ 08 Databases         │        │ 12 K8s Operators 🏆  │
+ └──────────────────────┘        └──────────────────────┘        └──────────────────────┘
+                                                                            │
+                              ┌──────────────────────┐                     ▼
+                              │  CAPSTONE PROJECTS   │        ┌──────────────────────┐
+                              │  (the victory lap)   │  ◀───  │ PART 4: POWER-UPS    │
+                              └──────────────────────┘        │ 13 Prometheus        │
+                                                              │ 14 Terraform/Pulumi  │
+                                                              │ 15 Service Mesh      │
+                              ⭐ = most fun    🔥 = hardest    🏆 = the boss fight
 ```
 
----
-
-## Key Resources
-
-### Official Documentation
-- [Go Documentation](https://go.dev/doc/)
-- [Effective Go](https://go.dev/doc/effective_go)
-- [Go by Example](https://gobyexample.com/)
-- [Kubernetes Documentation](https://kubernetes.io/docs/)
-
-### Books
-- "The Go Programming Language" by Donovan & Kernighan
-- "Concurrency in Go" by Katherine Cox-Buday
-- "Programming Kubernetes" by Hausenblas & Schimanski
-- "Cloud Native Go" by Titmus
-
-### Community
-- [Gophers Slack](https://gophers.slack.com/)
-- [r/golang](https://reddit.com/r/golang)
-- [Go Forum](https://forum.golangbridge.org/)
+| # | Module | What you'll actually build | Vibe |
+|---|--------|---------------------------|------|
+| 01 | [Go Fundamentals](./01-go-fundamentals/) | A contact book & calculator | Gentle warm-up |
+| 02 | [Go Intermediate](./02-go-intermediate/) | A task manager with real error handling | Where Go "clicks" |
+| 03 | [Concurrency](./03-concurrency/) | A parallel web checker | Mind-bending, fun |
+| 04 | [Testing](./04-testing/) | Bulletproof versions of your own code | Satisfying |
+| 05 | [CLI Tools](./05-cli-tools/) | Your own `kubectl`-style command | ⭐ Very fun |
+| 06 | [Networking](./06-networking/) | HTTP servers, a chat over TCP, gRPC | Powerful |
+| 07 | [Files & OS](./07-file-system-os/) | A process manager & file watcher | Hacker vibes |
+| 08 | [Databases](./08-databases/) | A URL shortener with Postgres & Redis | Practical |
+| 09 | [Docker](./09-docker-containers/) | Control Docker *from Go code* | "Wait, I can do that?" |
+| 10 | [Kubernetes Basics](./10-kubernetes-basics/) | Scripts that talk to a real cluster | The big leagues |
+| 11 | [K8s Controllers](./11-kubernetes-controllers/) | A controller that heals your cluster | Wizardry |
+| 12 | [K8s Operators](./12-kubernetes-operators/) | Your own `kind: MyThing` resource | 🏆 Boss fight |
+| 13 | [Prometheus](./13-prometheus-observability/) | Dashboards for your own apps | Pretty graphs |
+| 14 | [Terraform/Pulumi](./14-terraform-pulumi/) | Your own Terraform provider | Deep magic |
+| 15 | [Service Mesh](./15-service-mesh/) | Envoy filters & traffic control | End-game content |
+| 🏁 | [Capstone Projects](./projects/) | Portfolio pieces | The victory lap |
 
 ---
 
-## Progress Tracker
+## 🏃 The Minimum Path (when motivation is low)
 
-| Part | Modules | Status |
-|------|---------|--------|
-| Part 1: Go Foundations | 01, 02, 03, 04 | [ ] Not Started |
-| Part 2: Systems Programming | 05, 06, 07, 08 | [ ] Not Started |
-| Part 3: Containers & K8s | 09, 10, 11, 12 | [ ] Not Started |
-| Part 4: Infrastructure Tooling | 13, 14, 15 | [ ] Not Started |
-| Capstone Projects | projects | [ ] Not Started |
+You do **not** need all 15 modules to be dangerous. If you only have limited fuel, spend it here:
+
+```
+01 → 02 → 03 → 05 → 06 → 09 → 10 → 11
+```
+
+That path alone = "person who can build infra tools in Go and work with Kubernetes." Modules 04, 07, 08, 12–15 are upgrades you can grab whenever they sound fun. (Do come back to 04 — Testing — before you write anything you care about.)
+
+**Dependency cheat sheet** (what you *actually* need before jumping ahead):
+- Want **05 CLI Tools**? Just 01–02.
+- Want **09 Docker**? Just 01–03 + a bit of 06.
+- Want **10–12 Kubernetes**? 01–03, 06, and 09 helps a lot.
+- Want **13 Prometheus**? Just 01–02 + 06.
 
 ---
 
-## License
+## 🛠️ Setup (one session, ~20 min, do it once)
 
-This learning roadmap is for personal educational use.
+```bash
+# 1. Install Go 1.21+  (macOS: brew install go | Linux: see go.dev/dl)
+go version
+
+# 2. Editor: VS Code + the official "Go" extension. That's it.
+#    (When prompted "Install Go tools?" click yes. Done.)
+
+# 3. Optional power tools — grab later, not now:
+go install github.com/go-delve/delve/cmd/dlv@latest    # debugger
+go install honnef.co/go/tools/cmd/staticcheck@latest   # static analysis
+```
+
+> 🧠 **ADHD trap warning:** Configuring the perfect editor setup for 3 hours *feels* like progress but isn't. VS Code + Go extension, defaults, move on. You can rice your setup as a reward after Module 03.
 
 ---
 
-**Start your journey: [01-go-fundamentals](./01-go-fundamentals/)**
+## 📊 Progress Tracker
+
+Tick as you go. Half-done modules count — tick the sub-boxes inside each module.
+
+- [ ] 01 Fundamentals · [ ] 02 Intermediate · [ ] 03 Concurrency · [ ] 04 Testing
+- [ ] 05 CLI · [ ] 06 Networking · [ ] 07 Files/OS · [ ] 08 Databases
+- [ ] 09 Docker · [ ] 10 K8s Basics · [ ] 11 Controllers · [ ] 12 Operators
+- [ ] 13 Prometheus · [ ] 14 Terraform · [ ] 15 Service Mesh · [ ] 🏁 Capstone
+
+---
+
+## 📚 Resources (bookmark, don't binge)
+
+- [A Tour of Go](https://go.dev/tour/) — interactive, great for 10-minute sessions
+- [Go by Example](https://gobyexample.com/) — the "how do I do X again?" site
+- [Learn Go with Tests](https://quii.gitbook.io/learn-go-with-tests/) — free book, small chapters
+- Community: [Gophers Slack](https://gophers.slack.com/) · [r/golang](https://reddit.com/r/golang)
+
+---
+
+**Your next click: [01-go-fundamentals](./01-go-fundamentals/) → do the Quick Win. 5 minutes. Go.**

@@ -1,863 +1,307 @@
-# Module 15: Service Mesh
+# Module 15: Service Mesh 🕸️
 
-## Overview
+> **The pitch:** End-game content. A service mesh sounds impossibly fancy until you see the trick: it's your Module 06 reverse proxy (Envoy, but industrial), deployed next to every app (a sidecar), configured by a central brain over gRPC (the xDS protocol). You've built every ingredient. This module assembles them at the highest level of the game — including writing your own control plane.
 
-Service meshes provide advanced networking capabilities for microservices. This module covers Envoy proxy, Istio internals, xDS protocol, and building mesh components. You'll understand how modern service meshes work at the code level.
+**⏱️ Total: ~6–8 hours in 25–40 min quests. This is the deepest water in the curriculum — go slow, and know that even partial completion here puts you in rare company.**
 
-**Why this matters for Infrastructure Engineering:**
-- Service meshes are critical for microservices
-- Envoy/Istio power many production systems
-- Understanding internals helps debug complex issues
-- Extending mesh requires deep knowledge
+**You need:** Modules 06 (proxies, gRPC), 09–10 (containers, K8s), Docker. Istio experience nice-to-have, not required.
 
 ---
 
-## Prerequisites
+## 🚀 Quick Win (10 minutes — boss around an Envoy)
 
-- Completed Part 1-3 and Module 10-12 (Kubernetes)
-- Basic understanding of proxies and networking
-- Kubernetes cluster for testing
-
----
-
-## Learning Objectives
-
-By the end of this module, you will be able to:
-
-- [ ] Understand service mesh architecture
-- [ ] Work with Envoy configuration
-- [ ] Implement xDS control plane
-- [ ] Build Envoy filters (WASM)
-- [ ] Configure Istio resources
-- [ ] Debug mesh networking
-
----
-
-## Key Concepts
-
-### 1. Service Mesh Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                       Control Plane                             │
-│                                                                 │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐            │
-│  │   Pilot     │  │   Citadel   │  │   Galley    │            │
-│  │  (Config)   │  │  (Security) │  │ (Validation)│            │
-│  └──────┬──────┘  └──────┬──────┘  └─────────────┘            │
-│         │                │                                     │
-│         │     xDS        │  Certs                              │
-│         ▼                ▼                                     │
-└─────────────────────────────────────────────────────────────────┘
-                          │
-         ┌────────────────┼────────────────┐
-         │                │                │
-         ▼                ▼                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                        Data Plane                               │
-│                                                                 │
-│  ┌─────────────┐      ┌─────────────┐      ┌─────────────┐    │
-│  │   Pod A     │      │   Pod B     │      │   Pod C     │    │
-│  │ ┌─────────┐ │      │ ┌─────────┐ │      │ ┌─────────┐ │    │
-│  │ │  App    │ │      │ │  App    │ │      │ │  App    │ │    │
-│  │ └────┬────┘ │      │ └────┬────┘ │      │ └────┬────┘ │    │
-│  │      │      │      │      │      │      │      │      │    │
-│  │ ┌────▼────┐ │      │ ┌────▼────┐ │      │ ┌────▼────┐ │    │
-│  │ │  Envoy  │◄├──────┼►│  Envoy  │◄├──────┼►│  Envoy  │ │    │
-│  │ │ (Sidecar)│ │      │ │ (Sidecar)│ │      │ │ (Sidecar)│ │    │
-│  │ └─────────┘ │      │ └─────────┘ │      │ └─────────┘ │    │
-│  └─────────────┘      └─────────────┘      └─────────────┘    │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### 2. Envoy Configuration
-
-```yaml
-# envoy.yaml - Basic configuration
+```bash
+mkdir -p ~/go-quests/15 && cd ~/go-quests/15
+cat << 'EOF' > envoy.yaml
 static_resources:
   listeners:
-    - name: listener_0
+    - name: main
       address:
-        socket_address:
-          address: 0.0.0.0
-          port_value: 8080
+        socket_address: { address: 0.0.0.0, port_value: 10000 }
       filter_chains:
         - filters:
             - name: envoy.filters.network.http_connection_manager
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
-                stat_prefix: ingress_http
+                stat_prefix: ingress
                 route_config:
-                  name: local_route
                   virtual_hosts:
-                    - name: local_service
+                    - name: all
                       domains: ["*"]
                       routes:
-                        - match:
-                            prefix: "/"
-                          route:
-                            cluster: service_backend
+                        - match: { prefix: "/" }
+                          route: { cluster: backend }
                 http_filters:
                   - name: envoy.filters.http.router
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
-
   clusters:
-    - name: service_backend
-      connect_timeout: 5s
+    - name: backend
       type: LOGICAL_DNS
-      lb_policy: ROUND_ROBIN
+      connect_timeout: 5s
       load_assignment:
-        cluster_name: service_backend
+        cluster_name: backend
         endpoints:
           - lb_endpoints:
               - endpoint:
                   address:
-                    socket_address:
-                      address: backend
-                      port_value: 8080
+                    socket_address: { address: httpbin.org, port_value: 80 }
+EOF
+docker run -d --name envoy -p 10000:10000 -p 9901:9901 \
+  -v $PWD/envoy.yaml:/etc/envoy/envoy.yaml envoyproxy/envoy:v1.30-latest
+curl -s localhost:10000/get | head -5
 ```
 
-### 3. xDS Control Plane
+You just routed traffic through **the same proxy that carries most of the internet's microservice traffic** — the one inside Istio, App Mesh, and half the API gateways on Earth. Bonus: open http://localhost:9901 — Envoy's admin panel, your new debugging playground. ✅
+
+> 🔁 **Back after a break?** `docker start envoy`, curl through it, poke the admin panel, next unticked box.
+
+---
+
+## 🗺️ Quest Map
+
+| Quest | Time | You get |
+|-------|------|---------|
+| 1. The mesh mental model | ~15 min | Sidecars + control plane, demystified |
+| 2. Envoy config anatomy | ~30 min | Listener → route → cluster, in your fingers |
+| 3. xDS: config over gRPC 🌟 | ~40 min | YOUR Go server configures Envoy live |
+| 4. Dynamic updates | ~30 min | Change routing with zero restarts |
+| 5. Istio's API | ~25 min | VirtualService & friends (mostly reading) |
+| 6. WASM filters | ~35 min | Your Go code running INSIDE the proxy |
+| 🏗️ Boss fight | ~2–3 hrs | A tiny service mesh, end to end |
+
+---
+
+## Quest 1: The Mesh Mental Model ⏱️ ~15 min (reading quest)
+
+**One sentence:** Put a proxy next to every app (sidecar), make all traffic flow through the proxies, and control every proxy from one brain — now retries, mTLS, canaries, and metrics are *infrastructure*, not app code.
+
+```
+        CONTROL PLANE (the brain — e.g. Istio's istiod)
+                    │  xDS over gRPC: "here's your routing table"
+      ┌─────────────┼─────────────┐
+      ▼             ▼             ▼
+ ┌─────────┐   ┌─────────┐   ┌─────────┐
+ │ App A   │   │ App B   │   │ App C   │
+ │  ↕      │   │  ↕      │   │  ↕      │      DATA PLANE
+ │ Envoy ◄─┼───┼► Envoy ◄─┼───┼► Envoy │      (the muscle)
+ └─────────┘   └─────────┘   └─────────┘
+```
+
+The punchline for you specifically: **the control plane is a Go program that watches Kubernetes and pushes config over gRPC.** Watch loops (Module 10) + gRPC (Module 06). That's istiod's whole job, and Quest 3 is you doing it.
+
+**🎯 Done when:** you can explain why apps in a mesh get retries and mTLS "for free." (Their traffic passes through a proxy that does it — the app never knows.)
+
+- [ ] Quest 1 complete
+
+---
+
+## Quest 2: Envoy Config Anatomy ⏱️ ~30 min
+
+**One sentence:** Every Envoy config is the same three nouns — a **listener** (where traffic enters) with **routes** (matching rules) pointing at **clusters** (groups of backends) — everything else is decoration.
+
+```
+listener :10000  →  route "/api → api_cluster"  →  cluster api_cluster [10.0.0.1, 10.0.0.2]
+```
+
+**👐 Try it now:** Evolve your Quick Win config by hand:
+1. Run two local backends (your Module 06 servers, or `python3 -m http.server 9001/9002`)
+2. Cluster with BOTH endpoints, `lb_policy: ROUND_ROBIN` — curl repeatedly, watch alternation (your Module 06 boss fight, now delegated to Envoy)
+3. Two routes: `/one → cluster_a`, `/two → cluster_b` — path-based routing
+4. Explore http://localhost:9901/config_dump and find your own config echoed back at you
+
+**🎯 Done when:** you can hand-write listener→route→cluster from memory, and the admin panel's `/stats` shows your requests counted per cluster.
+
+- [ ] Quest 2 complete
+
+---
+
+## Quest 3: xDS — Config Over gRPC 🌟 ⏱️ ~40 min — the boss-adjacent quest
+
+**One sentence:** xDS is "discovery service" gRPC APIs — Envoy connects to YOUR server and asks "what are my listeners? clusters? endpoints?" and obeys whatever you answer.
+
+The good news: [go-control-plane](https://github.com/envoyproxy/go-control-plane) does the protocol; you fill a **snapshot cache** with resources:
 
 ```go
-// xDS server implementation
-package main
-
 import (
-    "context"
-    "log"
-    "net"
-
-    cluster "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
-    core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
-    endpoint "github.com/envoyproxy/go-control-plane/envoy/config/endpoint/v3"
-    listener "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
-    route "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
-    hcm "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
     "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
     "github.com/envoyproxy/go-control-plane/pkg/server/v3"
-    "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
-    "google.golang.org/grpc"
-    "google.golang.org/protobuf/types/known/anypb"
-    "google.golang.org/protobuf/types/known/durationpb"
 )
 
-func main() {
-    // Create snapshot cache
-    snapshotCache := cache.NewSnapshotCache(true, cache.IDHash{}, nil)
+snapshotCache := cache.NewSnapshotCache(true, cache.IDHash{}, nil)
 
-    // Create initial snapshot
-    snapshot, _ := cache.NewSnapshot("1",
-        map[resource.Type][]types.Resource{
-            resource.ClusterType:  {makeCluster("service1")},
-            resource.EndpointType: {makeEndpoint("service1", "10.0.0.1", 8080)},
-            resource.ListenerType: {makeListener("listener_0", "service1")},
-            resource.RouteType:    {makeRoute("route_0", "service1")},
-        },
-    )
+snapshot, _ := cache.NewSnapshot("v1", map[resource.Type][]types.Resource{
+    resource.ClusterType:  {makeCluster("backend")},
+    resource.EndpointType: {makeEndpoints("backend", "127.0.0.1", 9001)},
+    resource.ListenerType: {makeListener("main", 10000)},
+    resource.RouteType:    {makeRoute("main_route", "backend")},
+})
+snapshotCache.SetSnapshot(ctx, "envoy-node-1", snapshot)
 
-    snapshotCache.SetSnapshot(context.Background(), "node-1", snapshot)
-
-    // Start gRPC server
-    grpcServer := grpc.NewServer()
-    xdsServer := server.NewServer(context.Background(), snapshotCache, nil)
-
-    // Register xDS services
-    discoverygrpc.RegisterAggregatedDiscoveryServiceServer(grpcServer, xdsServer)
-
-    lis, _ := net.Listen("tcp", ":18000")
-    log.Println("xDS server listening on :18000")
-    grpcServer.Serve(lis)
-}
-
-func makeCluster(name string) *cluster.Cluster {
-    return &cluster.Cluster{
-        Name:                 name,
-        ConnectTimeout:       durationpb.New(5 * time.Second),
-        ClusterDiscoveryType: &cluster.Cluster_Type{Type: cluster.Cluster_EDS},
-        EdsClusterConfig: &cluster.Cluster_EdsClusterConfig{
-            EdsConfig: &core.ConfigSource{
-                ConfigSourceSpecifier: &core.ConfigSource_Ads{
-                    Ads: &core.AggregatedConfigSource{},
-                },
-            },
-        },
-        LbPolicy: cluster.Cluster_ROUND_ROBIN,
-    }
-}
-
-func makeEndpoint(clusterName, address string, port uint32) *endpoint.ClusterLoadAssignment {
-    return &endpoint.ClusterLoadAssignment{
-        ClusterName: clusterName,
-        Endpoints: []*endpoint.LocalityLbEndpoints{
-            {
-                LbEndpoints: []*endpoint.LbEndpoint{
-                    {
-                        HostIdentifier: &endpoint.LbEndpoint_Endpoint{
-                            Endpoint: &endpoint.Endpoint{
-                                Address: &core.Address{
-                                    Address: &core.Address_SocketAddress{
-                                        SocketAddress: &core.SocketAddress{
-                                            Address: address,
-                                            PortSpecifier: &core.SocketAddress_PortValue{
-                                                PortValue: port,
-                                            },
-                                        },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    }
-}
-
-func makeListener(name, clusterName string) *listener.Listener {
-    routerConfig, _ := anypb.New(&router.Router{})
-
-    manager := &hcm.HttpConnectionManager{
-        StatPrefix: "http",
-        RouteSpecifier: &hcm.HttpConnectionManager_Rds{
-            Rds: &hcm.Rds{
-                ConfigSource: &core.ConfigSource{
-                    ConfigSourceSpecifier: &core.ConfigSource_Ads{
-                        Ads: &core.AggregatedConfigSource{},
-                    },
-                },
-                RouteConfigName: "route_0",
-            },
-        },
-        HttpFilters: []*hcm.HttpFilter{
-            {
-                Name:       "envoy.filters.http.router",
-                ConfigType: &hcm.HttpFilter_TypedConfig{TypedConfig: routerConfig},
-            },
-        },
-    }
-
-    managerAny, _ := anypb.New(manager)
-
-    return &listener.Listener{
-        Name: name,
-        Address: &core.Address{
-            Address: &core.Address_SocketAddress{
-                SocketAddress: &core.SocketAddress{
-                    Address: "0.0.0.0",
-                    PortSpecifier: &core.SocketAddress_PortValue{
-                        PortValue: 8080,
-                    },
-                },
-            },
-        },
-        FilterChains: []*listener.FilterChain{
-            {
-                Filters: []*listener.Filter{
-                    {
-                        Name: "envoy.filters.network.http_connection_manager",
-                        ConfigType: &listener.Filter_TypedConfig{
-                            TypedConfig: managerAny,
-                        },
-                    },
-                },
-            },
-        },
-    }
-}
-
-func makeRoute(name, clusterName string) *route.RouteConfiguration {
-    return &route.RouteConfiguration{
-        Name: name,
-        VirtualHosts: []*route.VirtualHost{
-            {
-                Name:    "local_service",
-                Domains: []string{"*"},
-                Routes: []*route.Route{
-                    {
-                        Match: &route.RouteMatch{
-                            PathSpecifier: &route.RouteMatch_Prefix{
-                                Prefix: "/",
-                            },
-                        },
-                        Action: &route.Route_Route{
-                            Route: &route.RouteAction{
-                                ClusterSpecifier: &route.RouteAction_Cluster{
-                                    Cluster: clusterName,
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    }
-}
+grpcServer := grpc.NewServer()
+xdsServer := server.NewServer(ctx, snapshotCache, nil)
+discoverygrpc.RegisterAggregatedDiscoveryServiceServer(grpcServer, xdsServer)
+// listen on :18000 — Module 06 gRPC, big-league edition
 ```
 
-### 4. Dynamic Configuration Updates
+The `makeCluster`/`makeListener` builders are verbose protobuf struct-stuffing — tedious, not hard. Copy from go-control-plane's [example](https://github.com/envoyproxy/go-control-plane/tree/main/internal/example) and modify; that's what professionals do too.
+
+**👐 Try it now:** Point an Envoy at your control plane (its bootstrap config = just "my xDS server is at :18000, my id is envoy-node-1" — the example repo has it). Start YOUR server, start Envoy, curl :10000 → traffic flows through config that **your Go program invented at runtime**.
+
+**🎯 Done when:** `curl localhost:10000` works with an envoy.yaml that contains no routes at all — they all came from your code. Sit with how cool that is.
+
+- [ ] Quest 3 complete 🌟
+
+---
+
+## Quest 4: Dynamic Updates ⏱️ ~30 min
+
+**One sentence:** Push a new snapshot with a bumped version and every connected Envoy re-routes instantly — no restarts, no dropped requests; this is the mesh's whole magic trick.
 
 ```go
-// Updating xDS configuration dynamically
 type ConfigManager struct {
     cache   cache.SnapshotCache
     version int
-    mu      sync.Mutex
+    mu      sync.Mutex          // Module 03, still earning its keep
 }
 
-func NewConfigManager() *ConfigManager {
-    return &ConfigManager{
-        cache:   cache.NewSnapshotCache(true, cache.IDHash{}, nil),
-        version: 0,
-    }
-}
-
-func (m *ConfigManager) AddEndpoint(ctx context.Context, nodeID, clusterName, address string, port uint32) error {
+func (m *ConfigManager) SetBackends(ctx context.Context, addrs []string) error {
     m.mu.Lock()
     defer m.mu.Unlock()
-
     m.version++
-
-    // Get current snapshot
-    currentSnap, err := m.cache.GetSnapshot(nodeID)
-    if err != nil {
-        // Create new snapshot
-        currentSnap, _ = cache.NewSnapshot(fmt.Sprintf("%d", m.version), nil)
-    }
-
-    // Get current endpoints
-    endpoints := currentSnap.GetResources(resource.EndpointType)
-
-    // Add new endpoint
-    newEndpoint := makeEndpoint(clusterName, address, port)
-    endpoints[clusterName] = newEndpoint
-
-    // Create new snapshot
-    snapshot, err := cache.NewSnapshot(
-        fmt.Sprintf("%d", m.version),
+    snapshot, err := cache.NewSnapshot(fmt.Sprintf("v%d", m.version),
         map[resource.Type][]types.Resource{
-            resource.EndpointType: resourceSlice(endpoints),
-            // Include other resources...
-        },
-    )
+            resource.EndpointType: {makeEndpointsFor("backend", addrs)},
+            // ... other resources carried over ...
+        })
     if err != nil {
         return err
     }
-
-    return m.cache.SetSnapshot(ctx, nodeID, snapshot)
-}
-
-func (m *ConfigManager) RemoveEndpoint(ctx context.Context, nodeID, clusterName, address string) error {
-    // Similar logic to remove endpoint
-    return nil
-}
-
-// Watch for Kubernetes service changes and update xDS
-func (m *ConfigManager) WatchKubernetesServices(ctx context.Context, clientset *kubernetes.Clientset) {
-    informer := informers.NewSharedInformerFactory(clientset, time.Minute)
-
-    serviceInformer := informer.Core().V1().Services().Informer()
-    serviceInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-        AddFunc: func(obj interface{}) {
-            svc := obj.(*corev1.Service)
-            m.handleServiceAdd(ctx, svc)
-        },
-        UpdateFunc: func(oldObj, newObj interface{}) {
-            svc := newObj.(*corev1.Service)
-            m.handleServiceUpdate(ctx, svc)
-        },
-        DeleteFunc: func(obj interface{}) {
-            svc := obj.(*corev1.Service)
-            m.handleServiceDelete(ctx, svc)
-        },
-    })
-
-    informer.Start(ctx.Done())
+    return m.cache.SetSnapshot(ctx, "envoy-node-1", snapshot)
 }
 ```
 
-### 5. Istio Custom Resources
+**👐 Try it now:** Add a tiny HTTP admin endpoint to your control plane (`POST /backends` with a JSON list). Run a curl loop through Envoy, then live-switch the backend set from 9001 to 9002. The responses change mid-loop, zero downtime. Then the thought experiment: replace your admin endpoint with a K8s informer (Module 10 Quest 5) feeding pod IPs in... and you've described Istio's core loop exactly.
 
-```go
-// Working with Istio resources
-import (
-    networkingv1alpha3 "istio.io/api/networking/v1alpha3"
-    "istio.io/client-go/pkg/apis/networking/v1alpha3"
-    versionedclient "istio.io/client-go/pkg/clientset/versioned"
-)
+**🎯 Done when:** you've re-routed live traffic with an API call and the curl loop never noticed.
 
-// Create VirtualService
-func createVirtualService(ctx context.Context, client versionedclient.Interface) error {
-    vs := &v1alpha3.VirtualService{
-        ObjectMeta: metav1.ObjectMeta{
-            Name:      "my-service",
-            Namespace: "default",
-        },
-        Spec: networkingv1alpha3.VirtualService{
-            Hosts: []string{"my-service"},
-            Http: []*networkingv1alpha3.HTTPRoute{
-                {
-                    Match: []*networkingv1alpha3.HTTPMatchRequest{
-                        {
-                            Headers: map[string]*networkingv1alpha3.StringMatch{
-                                "version": {
-                                    MatchType: &networkingv1alpha3.StringMatch_Exact{
-                                        Exact: "v2",
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    Route: []*networkingv1alpha3.HTTPRouteDestination{
-                        {
-                            Destination: &networkingv1alpha3.Destination{
-                                Host:   "my-service",
-                                Subset: "v2",
-                            },
-                        },
-                    },
-                },
-                {
-                    Route: []*networkingv1alpha3.HTTPRouteDestination{
-                        {
-                            Destination: &networkingv1alpha3.Destination{
-                                Host:   "my-service",
-                                Subset: "v1",
-                            },
-                            Weight: 90,
-                        },
-                        {
-                            Destination: &networkingv1alpha3.Destination{
-                                Host:   "my-service",
-                                Subset: "v2",
-                            },
-                            Weight: 10,
-                        },
-                    },
-                },
-            },
-        },
-    }
+- [ ] Quest 4 complete
 
-    _, err := client.NetworkingV1alpha3().VirtualServices("default").Create(ctx, vs, metav1.CreateOptions{})
-    return err
-}
+---
 
-// Create DestinationRule
-func createDestinationRule(ctx context.Context, client versionedclient.Interface) error {
-    dr := &v1alpha3.DestinationRule{
-        ObjectMeta: metav1.ObjectMeta{
-            Name:      "my-service",
-            Namespace: "default",
-        },
-        Spec: networkingv1alpha3.DestinationRule{
-            Host: "my-service",
-            TrafficPolicy: &networkingv1alpha3.TrafficPolicy{
-                ConnectionPool: &networkingv1alpha3.ConnectionPoolSettings{
-                    Tcp: &networkingv1alpha3.ConnectionPoolSettings_TCPSettings{
-                        MaxConnections: 100,
-                    },
-                    Http: &networkingv1alpha3.ConnectionPoolSettings_HTTPSettings{
-                        H2UpgradePolicy: networkingv1alpha3.ConnectionPoolSettings_HTTPSettings_UPGRADE,
-                    },
-                },
-                OutlierDetection: &networkingv1alpha3.OutlierDetection{
-                    Consecutive_5XxErrors: &wrappers.UInt32Value{Value: 5},
-                    Interval:              &duration.Duration{Seconds: 30},
-                    BaseEjectionTime:      &duration.Duration{Seconds: 60},
-                },
-            },
-            Subsets: []*networkingv1alpha3.Subset{
-                {
-                    Name:   "v1",
-                    Labels: map[string]string{"version": "v1"},
-                },
-                {
-                    Name:   "v2",
-                    Labels: map[string]string{"version": "v2"},
-                },
-            },
-        },
-    }
+## Quest 5: Istio's API ⏱️ ~25 min (mostly reading, deliberately light)
 
-    _, err := client.NetworkingV1alpha3().DestinationRules("default").Create(ctx, dr, metav1.CreateOptions{})
-    return err
-}
+**One sentence:** Istio wraps everything you just did in CRDs (Module 12!) — `VirtualService` = routes, `DestinationRule` = cluster policy — and istiod compiles them into the same xDS you've been speaking.
+
+The two resources that matter, in YAML (how you'll actually meet them):
+
+```yaml
+# VirtualService: routing rules → becomes RDS config
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata: { name: my-service }
+spec:
+  hosts: ["my-service"]
+  http:
+    - route:
+        - destination: { host: my-service, subset: v1 }
+          weight: 90
+        - destination: { host: my-service, subset: v2 }
+          weight: 10          # ← a canary release, in 2 lines
+
+---
+# DestinationRule: subsets + traffic policy → becomes CDS config
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata: { name: my-service }
+spec:
+  host: my-service
+  subsets:
+    - name: v1
+      labels: { version: v1 }
+    - name: v2
+      labels: { version: v2 }
 ```
 
-### 6. WASM Filter Development
+**👐 Try it now (choose your depth):** *Light:* just trace the mapping — which quest-3 concept does each field become? *Full:* `istioctl install` on kind, deploy two versions of an echo app, apply the 90/10 split, curl 20 times, count. Then run `istioctl proxy-config routes <pod>` and see YOUR xDS vocabulary in the output.
+
+**🎯 Done when:** VirtualService reads to you as "oh, that's just RDS with nice ergonomics" — because it is.
+
+- [ ] Quest 5 complete
+
+---
+
+## Quest 6: WASM Filters ⏱️ ~35 min
+
+**One sentence:** Compile Go (TinyGo) to WebAssembly and Envoy runs it on every request — your code, injected into the data plane itself.
 
 ```go
-// Envoy WASM filter in Go using TinyGo
 // Build: tinygo build -o filter.wasm -scheduler=none -target=wasi main.go
-
-package main
-
-import (
-    "github.com/tetratelabs/proxy-wasm-go-sdk/proxywasm"
-    "github.com/tetratelabs/proxy-wasm-go-sdk/proxywasm/types"
-)
-
-func main() {
-    proxywasm.SetVMContext(&vmContext{})
-}
-
-type vmContext struct {
-    types.DefaultVMContext
-}
-
-func (*vmContext) NewPluginContext(contextID uint32) types.PluginContext {
-    return &pluginContext{}
-}
-
-type pluginContext struct {
-    types.DefaultPluginContext
-    config string
-}
-
-func (ctx *pluginContext) OnPluginStart(pluginConfigurationSize int) types.OnPluginStartStatus {
-    data, err := proxywasm.GetPluginConfiguration()
-    if err != nil {
-        proxywasm.LogCriticalf("error reading plugin config: %v", err)
-        return types.OnPluginStartStatusFailed
-    }
-    ctx.config = string(data)
-    return types.OnPluginStartStatusOK
-}
-
-func (ctx *pluginContext) NewHttpContext(contextID uint32) types.HttpContext {
-    return &httpContext{config: ctx.config}
-}
-
-type httpContext struct {
-    types.DefaultHttpContext
-    config string
-}
-
 func (ctx *httpContext) OnHttpRequestHeaders(numHeaders int, endOfStream bool) types.Action {
-    // Add custom header
-    err := proxywasm.AddHttpRequestHeader("x-custom-header", "my-value")
-    if err != nil {
-        proxywasm.LogErrorf("failed to add header: %v", err)
-    }
+    proxywasm.AddHttpRequestHeader("x-processed-by", "my-wasm-filter")
 
-    // Log request
     path, _ := proxywasm.GetHttpRequestHeader(":path")
-    method, _ := proxywasm.GetHttpRequestHeader(":method")
-    proxywasm.LogInfof("Request: %s %s", method, path)
-
-    return types.ActionContinue
-}
-
-func (ctx *httpContext) OnHttpResponseHeaders(numHeaders int, endOfStream bool) types.Action {
-    // Modify response headers
-    status, _ := proxywasm.GetHttpResponseHeader(":status")
-    proxywasm.LogInfof("Response status: %s", status)
-
-    proxywasm.AddHttpResponseHeader("x-processed-by", "wasm-filter")
-
-    return types.ActionContinue
-}
-
-func (ctx *httpContext) OnHttpRequestBody(bodySize int, endOfStream bool) types.Action {
-    if !endOfStream {
+    if strings.HasPrefix(path, "/admin") {
+        proxywasm.SendHttpResponse(403, nil, []byte("nope 🙅"), -1)   // your code, blocking requests in-proxy
         return types.ActionPause
     }
-
-    body, err := proxywasm.GetHttpRequestBody(0, bodySize)
-    if err != nil {
-        proxywasm.LogErrorf("failed to get body: %v", err)
-        return types.ActionContinue
-    }
-
-    proxywasm.LogInfof("Request body size: %d", len(body))
-
     return types.ActionContinue
 }
 ```
 
-### 7. Rate Limiting with Envoy
+(Uses [proxy-wasm-go-sdk](https://github.com/tetratelabs/proxy-wasm-go-sdk); requires TinyGo. If the toolchain fights you for more than one session, reading the SDK's examples and moving on is an honorable completion — WASM filters are a niche specialty even among mesh people.)
 
-```go
-// Rate limit service implementation
-import (
-    pb "github.com/envoyproxy/go-control-plane/envoy/service/ratelimit/v3"
-    "google.golang.org/grpc"
-)
+**👐 Try it now:** SDK's example + the wasm filter block in envoy.yaml → curl and find your header in the response; curl `/admin` and get bounced by your own in-proxy bouncer.
 
-type RateLimitService struct {
-    pb.UnimplementedRateLimitServiceServer
-    limiter *redis.Client
-}
+**🎯 Done when:** a request was modified or rejected by Go code running *inside Envoy*, or you've consciously banked this as "know it exists" and moved on. Both count. Tick the box.
 
-func (s *RateLimitService) ShouldRateLimit(ctx context.Context, req *pb.RateLimitRequest) (*pb.RateLimitResponse, error) {
-    responses := make([]*pb.RateLimitResponse_DescriptorStatus, len(req.Descriptors))
-
-    for i, descriptor := range req.Descriptors {
-        key := buildKey(req.Domain, descriptor)
-        limit := s.getLimit(descriptor)
-
-        // Check rate limit
-        count, err := s.limiter.Incr(ctx, key).Result()
-        if err != nil {
-            return nil, err
-        }
-
-        if count == 1 {
-            s.limiter.Expire(ctx, key, time.Duration(limit.Unit)*time.Second)
-        }
-
-        status := &pb.RateLimitResponse_DescriptorStatus{
-            Code:           pb.RateLimitResponse_OK,
-            CurrentLimit:   limit,
-            LimitRemaining: uint32(max(0, int64(limit.RequestsPerUnit)-count)),
-        }
-
-        if count > int64(limit.RequestsPerUnit) {
-            status.Code = pb.RateLimitResponse_OVER_LIMIT
-        }
-
-        responses[i] = status
-    }
-
-    overallCode := pb.RateLimitResponse_OK
-    for _, r := range responses {
-        if r.Code == pb.RateLimitResponse_OVER_LIMIT {
-            overallCode = pb.RateLimitResponse_OVER_LIMIT
-            break
-        }
-    }
-
-    return &pb.RateLimitResponse{
-        OverallCode: overallCode,
-        Statuses:    responses,
-    }, nil
-}
-
-func buildKey(domain string, descriptor *pb.RateLimitDescriptor) string {
-    parts := []string{domain}
-    for _, entry := range descriptor.Entries {
-        parts = append(parts, entry.Key, entry.Value)
-    }
-    return strings.Join(parts, "_")
-}
-
-func (s *RateLimitService) getLimit(descriptor *pb.RateLimitDescriptor) *pb.RateLimitResponse_RateLimit {
-    // Look up limit based on descriptor
-    return &pb.RateLimitResponse_RateLimit{
-        RequestsPerUnit: 100,
-        Unit:            pb.RateLimitResponse_RateLimit_MINUTE,
-    }
-}
-```
-
-### 8. Mesh Debugging Tools
-
-```go
-// Tool to debug mesh connectivity
-func main() {
-    cmd := &cobra.Command{
-        Use:   "mesh-debug",
-        Short: "Debug service mesh connectivity",
-    }
-
-    cmd.AddCommand(
-        analyzeCommand(),
-        proxyConfigCommand(),
-        listenerCommand(),
-    )
-
-    cmd.Execute()
-}
-
-func analyzeCommand() *cobra.Command {
-    return &cobra.Command{
-        Use:   "analyze [service]",
-        Short: "Analyze mesh configuration for a service",
-        RunE: func(cmd *cobra.Command, args []string) error {
-            if len(args) < 1 {
-                return fmt.Errorf("service name required")
-            }
-
-            // Get Envoy config from admin API
-            config, err := getEnvoyConfig(args[0])
-            if err != nil {
-                return err
-            }
-
-            // Analyze listeners
-            fmt.Println("Listeners:")
-            for _, l := range config.Listeners {
-                fmt.Printf("  - %s (%s)\n", l.Name, l.Address)
-            }
-
-            // Analyze clusters
-            fmt.Println("\nClusters:")
-            for _, c := range config.Clusters {
-                fmt.Printf("  - %s (type: %s, endpoints: %d)\n",
-                    c.Name, c.Type, len(c.Endpoints))
-            }
-
-            // Analyze routes
-            fmt.Println("\nRoutes:")
-            for _, r := range config.Routes {
-                fmt.Printf("  - %s -> %s\n", r.Match, r.Cluster)
-            }
-
-            return nil
-        },
-    }
-}
-
-func getEnvoyConfig(podName string) (*EnvoyConfig, error) {
-    // Execute kubectl port-forward and query admin API
-    // GET http://localhost:15000/config_dump
-
-    return nil, nil
-}
-```
+- [ ] Quest 6 complete
 
 ---
 
-## Hands-on Exercises
+## 🏗️ Boss Fight: A Tiny Service Mesh ⏱️ ~2–3 hrs
 
-### Exercise 1: Basic xDS Server
-Build a minimal xDS control plane:
-1. Implement CDS (Cluster Discovery)
-2. Implement EDS (Endpoint Discovery)
-3. Test with Envoy
+Assemble the module into **meshlet** — a genuinely-yours miniature mesh.
 
-### Exercise 2: Dynamic Configuration
-Create dynamic config management:
-1. Watch Kubernetes services
-2. Update Envoy config
-3. Handle failures
+**The spec:**
+1. Three copies of a demo app in Docker (each returns its own name), each paired with an Envoy sidecar container (docker network or compose — your Module 09 boss fight tooling shines here)
+2. Your xDS control plane (Quests 3–4) configures ALL sidecars from one snapshot cache
+3. Control plane admin API: `POST /route` sets traffic weights between app versions — demo an 80/20 canary shifting to 0/100, live, under a curl loop
+4. Health checking: control plane polls backends (Module 03 worker pool!) and ejects dead ones from the endpoint set — kill a container, traffic reroutes within seconds
+5. Observability cherry: scrape the Envoy admin `/stats/prometheus` endpoints into a Module 13 dashboard — per-service traffic and errors, mesh-style
 
-### Exercise 3: WASM Filter
-Build a WASM filter that:
-1. Logs all requests
-2. Adds custom headers
-3. Implements basic auth
+**Session split:** ① sidecars + static routing through one Envoy each, ② central control plane driving all of them, ③ canary weights API, ④ health ejection + dashboard.
 
-### Exercise 4: Traffic Management
-Implement traffic control:
-1. Canary deployments
-2. A/B testing
-3. Circuit breaking
+**🎯 Done when:** the kill-a-backend demo shows traffic instantly flowing around the failure while your dashboard draws it happening. That's a service mesh. Yours. Under 1000 lines.
 
-### Exercise 5: Observability Integration
-Add observability:
-1. Metrics export
-2. Distributed tracing
-3. Access logging
+- [ ] 🏆 **END-GAME BOSS DOWN** — **commit:** `git commit -am "Module 15: I built a service mesh. an actual service mesh. 🕸️"`
 
 ---
 
-## Mini-Projects
+## 🧪 Optional Side Quests
 
-### Project 1: Simple Service Mesh
-Build a minimal service mesh.
-
-**Requirements:**
-- xDS control plane
-- Sidecar injection
-- Service discovery
-- Load balancing
-- Health checking
-
-### Project 2: Traffic Mirror
-Create traffic mirroring system.
-
-**Requirements:**
-- Mirror traffic to test cluster
-- Configurable percentage
-- Header-based routing
-- Result comparison
-
-### Project 3: Auth Proxy
-Build an authentication sidecar.
-
-**Requirements:**
-- JWT validation
-- RBAC enforcement
-- Rate limiting
-- Audit logging
-
-### Project 4: Mesh Dashboard
-Create a mesh visualization tool.
-
-**Requirements:**
-- Service topology
-- Traffic flow
-- Error rates
-- Latency metrics
+- **Rate-limit service** (~45 min): Envoy can outsource rate-limit decisions over gRPC — implement the `RateLimitService` interface backed by Redis (Module 08!). Your Go service saying yes/no to every request.
+- **mesh-debug CLI** (~40 min): Cobra tool that queries Envoy admin APIs and pretty-prints listeners/clusters/routes — a mini `istioctl proxy-config` (Module 05, final appearance).
+- **K8s-native control plane** (~90 min): swap the boss fight's admin API for a K8s informer feeding endpoints from real pod IPs. At that point you have re-derived istiod's architecture from first principles.
 
 ---
 
-## Resources
+## 😵 Overwhelmed? Absolutely fair — this is the summit
 
-### Official Documentation
-- [Envoy Documentation](https://www.envoyproxy.io/docs)
-- [Istio Documentation](https://istio.io/latest/docs/)
-- [xDS Protocol](https://www.envoyproxy.io/docs/envoy/latest/api-docs/xds_protocol)
-
-### Libraries
-- [go-control-plane](https://github.com/envoyproxy/go-control-plane)
-- [proxy-wasm-go-sdk](https://github.com/tetratelabs/proxy-wasm-go-sdk)
-- [istio client-go](https://github.com/istio/client-go)
-
-### Examples
-- [Envoy examples](https://github.com/envoyproxy/envoy/tree/main/examples)
-- [Istio samples](https://github.com/istio/istio/tree/master/samples)
+Minimum viable module: Quests 1, 2, 3 + boss steps 1–3. Envoy anatomy + a working xDS control plane already puts you past most senior engineers. Quests 5–6 are garnish; the mesh mental model is the meal.
 
 ---
 
-## Checklist
+## 📚 If you want more
 
-### Envoy Basics
-- [ ] Understand configuration
-- [ ] Listeners
-- [ ] Clusters
-- [ ] Routes
-- [ ] Filters
-
-### xDS Protocol
-- [ ] CDS (Clusters)
-- [ ] EDS (Endpoints)
-- [ ] LDS (Listeners)
-- [ ] RDS (Routes)
-- [ ] ADS (Aggregated)
-
-### Control Plane
-- [ ] Snapshot cache
-- [ ] gRPC server
-- [ ] Dynamic updates
-- [ ] Node identification
-
-### WASM Filters
-- [ ] TinyGo setup
-- [ ] Request handling
-- [ ] Response handling
-- [ ] Configuration
-
-### Istio Resources
-- [ ] VirtualService
-- [ ] DestinationRule
-- [ ] Gateway
-- [ ] ServiceEntry
-
-### Debugging
-- [ ] Envoy admin API
-- [ ] Configuration dump
-- [ ] Stats and metrics
-- [ ] Access logs
+- [xDS protocol docs](https://www.envoyproxy.io/docs/envoy/latest/api-docs/xds_protocol) — the primary source
+- [go-control-plane](https://github.com/envoyproxy/go-control-plane) — including the example server you cribbed from (as intended)
+- [Istio docs](https://istio.io/latest/docs/) — now readable as "a UI over things I've built"
 
 ---
 
-## Next Steps
+## ➡️ Next up
 
-Congratulations on completing the learning roadmap! Continue to:
+🎉🎉🎉 **CURRICULUM COMPLETE.** All that remains is the victory lap:
 
-**[projects](../projects/)** - Capstone projects to apply everything you've learned.
+**[projects/](../projects/)** — capstone projects that bundle everything into portfolio pieces. You're no longer learning infrastructure Go. You're doing it.

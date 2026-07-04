@@ -1,187 +1,176 @@
-# Module 03: Concurrency
+# Module 03: Concurrency 🔥
 
-## Overview
+> **The pitch:** This is THE Go module. Concurrency is why Go exists and why Docker and Kubernetes are written in it. In other languages this topic is a nightmare; in Go it's `go doThing()` and you're running things in parallel. Today you get superpowers.
 
-Concurrency is one of Go's most powerful features. This module covers goroutines, channels, and synchronization primitives that enable you to write efficient, parallel programs. Understanding concurrency is essential for building high-performance infrastructure tools.
+**⏱️ Total: ~6–8 hours in 15–25 min quests. This module is the hardest in Part 1 — so the quests are extra small. Slow is fine. Confused-then-suddenly-getting-it is the normal experience.**
 
-**Why this matters for Infrastructure Engineering:**
-- Infrastructure tools handle many concurrent operations (network requests, file I/O)
-- Kubernetes controllers process multiple resources simultaneously
-- Efficient resource utilization requires proper concurrency patterns
-- Understanding race conditions prevents critical bugs in distributed systems
+**You need:** Modules 01–02 (mainly functions, structs, interfaces).
 
 ---
 
-## Prerequisites
+## 🚀 Quick Win (5 minutes — this one's actually fun)
 
-- Completed [01-go-fundamentals](../01-go-fundamentals/) and [02-go-intermediate](../02-go-intermediate/)
-- Understanding of functions, interfaces, and error handling
+```bash
+mkdir -p ~/go-quests/03 && cd ~/go-quests/03
+go mod init quests/03
+cat << 'EOF' > main.go
+package main
+
+import (
+    "fmt"
+    "sync"
+    "time"
+)
+
+func main() {
+    var wg sync.WaitGroup
+    start := time.Now()
+
+    for i := 1; i <= 5; i++ {
+        wg.Add(1)
+        go func(id int) {
+            defer wg.Done()
+            time.Sleep(1 * time.Second) // pretend this is a slow API call
+            fmt.Printf("worker %d done!\n", id)
+        }(i)
+    }
+
+    wg.Wait()
+    fmt.Printf("5 one-second jobs finished in %v 🤯\n", time.Since(start))
+}
+EOF
+go run main.go
+```
+
+**Five 1-second jobs. Total time: ~1 second.** That's concurrency, and you just did it. The rest of this module is learning to control the chaos you just unleashed. ✅
+
+> 🔁 **Back after a break?** Re-run this, notice the workers finish in random order (that's the concurrency!), then find your first unticked box.
 
 ---
 
-## Learning Objectives
+## 🗺️ Quest Map
 
-By the end of this module, you will be able to:
-
-- [ ] Create and manage goroutines
-- [ ] Use channels for communication between goroutines
-- [ ] Implement common concurrency patterns
-- [ ] Use sync primitives (Mutex, WaitGroup, Once)
-- [ ] Handle timeouts and cancellation with context
-- [ ] Detect and fix race conditions
-- [ ] Apply the worker pool pattern
+| Quest | Time | You get |
+|-------|------|---------|
+| 1. Goroutines | ~15 min | Launch concurrent work with one keyword |
+| 2. Channels | ~25 min | Goroutines talking to each other |
+| 3. `select` | ~20 min | Listen to many channels + timeouts |
+| 4. WaitGroup & Mutex | ~20 min | Wait for work; protect shared stuff |
+| 5. Context | ~25 min | The "everyone stop working" button |
+| 6. Worker pool 🌟 | ~25 min | THE infra pattern — used everywhere |
+| 7. Race detector | ~15 min | Find bugs with one flag |
+| 🏗️ Boss fight | ~60–90 min | Concurrent website health checker |
 
 ---
 
-## Key Concepts
+## Quest 1: Goroutines ⏱️ ~15 min
 
-### 1. Goroutines
+**One sentence:** Put `go` in front of any function call and it runs concurrently — goroutines are so cheap (~2KB) you can launch *thousands*.
 
 ```go
-// Starting a goroutine
-func main() {
-    go sayHello()  // Runs concurrently
+go sayHello()           // runs concurrently, main keeps going
 
-    // Anonymous goroutine
-    go func() {
-        fmt.Println("Hello from goroutine")
-    }()
+go func() {             // anonymous — most common form
+    fmt.Println("hi from a goroutine")
+}()
 
-    // With arguments (captured by value)
-    for i := 0; i < 5; i++ {
-        go func(n int) {
-            fmt.Println(n)
-        }(i)
-    }
-
-    time.Sleep(time.Second)  // Bad practice, use sync primitives
-}
-
-func sayHello() {
-    fmt.Println("Hello!")
-}
-
-// Goroutines are lightweight (~2KB stack, grows as needed)
-// You can run thousands without issue
-func manyGoroutines() {
-    for i := 0; i < 10000; i++ {
-        go func(n int) {
-            time.Sleep(time.Second)
-        }(i)
-    }
+// Pass loop variables as arguments:
+for i := 0; i < 5; i++ {
+    go func(n int) {
+        fmt.Println(n)
+    }(i)
 }
 ```
 
-### 2. Channels
+⚠️ **The classic gotcha:** `main()` doesn't wait for goroutines. If main exits, everyone dies instantly, mid-sentence.
+
+**👐 Try it now:** Write a program with `go fmt.Println("you'll never see me")` and nothing else in main. Run it. Nothing prints! Add `time.Sleep(time.Second)` at the end of main. Now it prints. You've just *felt* the gotcha (and no, Sleep isn't the real fix — that's Quest 4).
+
+**🎯 Done when:** you can explain why nothing printed the first time.
+
+- [ ] Quest 1 complete
+
+---
+
+## Quest 2: Channels ⏱️ ~25 min
+
+**One sentence:** Channels are typed pipes goroutines use to pass data — "don't share memory; send messages."
 
 ```go
-// Unbuffered channel (synchronous)
-ch := make(chan int)
+ch := make(chan int)         // unbuffered: send BLOCKS until someone receives
+buf := make(chan string, 10) // buffered: doesn't block until 10 items pile up
 
-// Buffered channel (async up to capacity)
-buffered := make(chan string, 10)
+go func() { ch <- 42 }()     // send (arrow into channel)
+value := <-ch                // receive (arrow out of channel)
 
-// Sending and receiving
-go func() {
-    ch <- 42  // Send
-}()
-value := <-ch  // Receive
-
-// Channel directions in function signatures
-func send(ch chan<- int) {  // Send-only
-    ch <- 1
-}
-
-func receive(ch <-chan int) int {  // Receive-only
-    return <-ch
-}
-
-// Closing channels
-close(ch)
-
-// Checking if channel is closed
-value, ok := <-ch
-if !ok {
-    fmt.Println("Channel closed")
-}
-
-// Range over channel (until closed)
+// The producer closes; the consumer ranges until closed:
 go func() {
     for i := 0; i < 5; i++ {
         ch <- i
     }
-    close(ch)
+    close(ch)                // "no more coming!"
 }()
-
-for v := range ch {
+for v := range ch {          // loops until channel closed
     fmt.Println(v)
 }
 ```
 
-### 3. Select Statement
+Mental model: an unbuffered channel is a **handshake** (both sides must show up); a buffered channel is a **mailbox** (drop it and go, until the box is full).
+
+**👐 Try it now:** Goroutine A sends numbers 1–10 into a channel and closes it. Main ranges over the channel, printing squares. ~15 lines. This "generator" shape appears in all Go code.
+
+**🎯 Done when:** your squares print AND you can say which line would deadlock if you removed the `go` keyword. (Send on an unbuffered channel with nobody receiving = both sides waiting forever.)
+
+- [ ] Quest 2 complete
+
+---
+
+## Quest 3: `select` ⏱️ ~20 min
+
+**One sentence:** `select` is a `switch` for channels — whichever channel is ready first, wins.
 
 ```go
-// Non-blocking select with default
 select {
 case msg := <-ch1:
-    fmt.Println("Received from ch1:", msg)
+    fmt.Println("ch1 spoke first:", msg)
 case msg := <-ch2:
-    fmt.Println("Received from ch2:", msg)
-default:
-    fmt.Println("No message available")
+    fmt.Println("ch2 spoke first:", msg)
 }
 
-// Timeout pattern
+// THE timeout pattern — memorize this shape, you'll use it forever:
 select {
 case result := <-ch:
-    fmt.Println("Got result:", result)
+    fmt.Println("got:", result)
 case <-time.After(5 * time.Second):
-    fmt.Println("Timeout!")
-}
-
-// Fan-in pattern (merge multiple channels)
-func fanIn(ch1, ch2 <-chan string) <-chan string {
-    merged := make(chan string)
-    go func() {
-        defer close(merged)
-        for {
-            select {
-            case v, ok := <-ch1:
-                if ok {
-                    merged <- v
-                }
-            case v, ok := <-ch2:
-                if ok {
-                    merged <- v
-                }
-            }
-        }
-    }()
-    return merged
+    fmt.Println("too slow, moving on ⏰")
 }
 ```
 
-### 4. Sync Primitives
+**👐 Try it now:** Make a goroutine that sleeps a random 0–3 seconds then sends "done". Use `select` with a 2-second `time.After`. Run it 5 times — sometimes it finishes, sometimes it times out. You've built your first race (the fun kind).
+
+**🎯 Done when:** you've seen both outcomes fire.
+
+- [ ] Quest 3 complete
+
+---
+
+## Quest 4: WaitGroup & Mutex ⏱️ ~20 min
+
+**One sentence:** `WaitGroup` = "wait until all N workers finish"; `Mutex` = "one goroutine touches this data at a time."
 
 ```go
-import "sync"
-
-// WaitGroup - wait for goroutines to finish
-func withWaitGroup() {
-    var wg sync.WaitGroup
-
-    for i := 0; i < 5; i++ {
-        wg.Add(1)
-        go func(n int) {
-            defer wg.Done()
-            fmt.Println(n)
-        }(i)
-    }
-
-    wg.Wait()  // Block until all done
+// WaitGroup — the proper fix for the Quest 1 gotcha:
+var wg sync.WaitGroup
+for i := 0; i < 5; i++ {
+    wg.Add(1)               // +1 before launching
+    go func(n int) {
+        defer wg.Done()     // -1 when finished
+        fmt.Println(n)
+    }(i)
 }
+wg.Wait()                   // block until counter hits 0
 
-// Mutex - protect shared state
+// Mutex — when goroutines share data:
 type SafeCounter struct {
     mu    sync.Mutex
     count int
@@ -192,396 +181,146 @@ func (c *SafeCounter) Increment() {
     defer c.mu.Unlock()
     c.count++
 }
-
-func (c *SafeCounter) Value() int {
-    c.mu.Lock()
-    defer c.mu.Unlock()
-    return c.count
-}
-
-// RWMutex - multiple readers, single writer
-type SafeMap struct {
-    mu   sync.RWMutex
-    data map[string]string
-}
-
-func (m *SafeMap) Get(key string) string {
-    m.mu.RLock()
-    defer m.mu.RUnlock()
-    return m.data[key]
-}
-
-func (m *SafeMap) Set(key, value string) {
-    m.mu.Lock()
-    defer m.mu.Unlock()
-    m.data[key] = value
-}
-
-// Once - run exactly once
-var once sync.Once
-
-func initialize() {
-    once.Do(func() {
-        fmt.Println("Initializing... (only once)")
-    })
-}
 ```
 
-### 5. Context
+**👐 Try it now:** 1000 goroutines each increment a plain `int` counter, then print it. It'll probably be less than 1000 (!!). Wrap it in a mutex → exactly 1000. You just witnessed and fixed a real race condition.
+
+**🎯 Done when:** you got a wrong number, then a right one, and know why.
+
+- [ ] Quest 4 complete
+
+---
+
+## Quest 5: Context — the "everyone stop" button ⏱️ ~25 min
+
+**One sentence:** A `context.Context` is a cancellation signal you pass down through function calls, so timeouts and Ctrl+C can stop *everything* cleanly — every serious Go function takes one as its first argument.
 
 ```go
-import "context"
-
-// Creating contexts
-ctx := context.Background()  // Root context
-ctx := context.TODO()        // Placeholder
-
-// Context with cancellation
-ctx, cancel := context.WithCancel(context.Background())
-defer cancel()
-
-// Context with timeout
+// Give the whole operation 5 seconds, total:
 ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 defer cancel()
 
-// Context with deadline
-deadline := time.Now().Add(10 * time.Second)
-ctx, cancel := context.WithDeadline(context.Background(), deadline)
-defer cancel()
-
-// Context with value (use sparingly)
-type ctxKey string
-ctx = context.WithValue(ctx, ctxKey("userID"), "12345")
-
-// Using context in functions
-func fetchData(ctx context.Context, url string) ([]byte, error) {
-    req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
-    if err != nil {
-        return nil, err
-    }
-
-    resp, err := http.DefaultClient.Do(req)
-    if err != nil {
-        return nil, err
-    }
-    defer resp.Body.Close()
-
-    return io.ReadAll(resp.Body)
-}
-
-// Checking for cancellation
+// Workers check the "should I stop?" channel:
 func longOperation(ctx context.Context) error {
     for {
         select {
         case <-ctx.Done():
-            return ctx.Err()  // context.Canceled or context.DeadlineExceeded
+            return ctx.Err() // context.DeadlineExceeded or context.Canceled
         default:
-            // Do work
+            // do a slice of work
         }
     }
 }
+
+// HTTP requests respect context natively:
+req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
 ```
 
-### 6. Common Patterns
+**👐 Try it now:** Write `longOperation` that prints "working..." every 500ms. Call it with a 2-second timeout context. Watch it work 4 times then stop itself with `context deadline exceeded`. That's graceful shutdown — a genuinely professional skill.
+
+**🎯 Done when:** your worker stops itself without you killing the program.
+
+- [ ] Quest 5 complete
+
+---
+
+## Quest 6: The Worker Pool 🌟 ⏱️ ~25 min
+
+**One sentence:** N workers pull jobs from one channel and push results to another — this single pattern powers CI systems, web crawlers, and Kubernetes controllers.
 
 ```go
-// Worker Pool Pattern
-func workerPool(numWorkers int, jobs <-chan Job, results chan<- Result) {
-    var wg sync.WaitGroup
+jobs := make(chan int, 100)
+results := make(chan int, 100)
 
-    for i := 0; i < numWorkers; i++ {
-        wg.Add(1)
-        go func(workerID int) {
-            defer wg.Done()
-            for job := range jobs {
-                result := process(job)
-                results <- result
-            }
-        }(i)
-    }
-
-    wg.Wait()
-    close(results)
-}
-
-// Pipeline Pattern
-func pipeline() {
-    // Stage 1: Generate
-    nums := generate(1, 2, 3, 4, 5)
-
-    // Stage 2: Square
-    squared := square(nums)
-
-    // Stage 3: Print
-    for n := range squared {
-        fmt.Println(n)
-    }
-}
-
-func generate(nums ...int) <-chan int {
-    out := make(chan int)
-    go func() {
-        defer close(out)
-        for _, n := range nums {
-            out <- n
+// 3 workers, all eating from the same jobs channel:
+var wg sync.WaitGroup
+for w := 1; w <= 3; w++ {
+    wg.Add(1)
+    go func(id int) {
+        defer wg.Done()
+        for job := range jobs {           // each worker grabs the next available job
+            results <- job * 2
         }
-    }()
-    return out
+    }(w)
 }
 
-func square(in <-chan int) <-chan int {
-    out := make(chan int)
-    go func() {
-        defer close(out)
-        for n := range in {
-            out <- n * n
-        }
-    }()
-    return out
-}
+for j := 1; j <= 9; j++ { jobs <- j }     // feed the pool
+close(jobs)                                // "that's all the work"
+wg.Wait()
+close(results)
 
-// Semaphore Pattern (limit concurrency)
-func limitedConcurrency(items []string, maxConcurrent int) {
-    sem := make(chan struct{}, maxConcurrent)
-    var wg sync.WaitGroup
-
-    for _, item := range items {
-        wg.Add(1)
-        go func(item string) {
-            defer wg.Done()
-
-            sem <- struct{}{}        // Acquire
-            defer func() { <-sem }() // Release
-
-            process(item)
-        }(item)
-    }
-
-    wg.Wait()
-}
-
-// Error Group Pattern (golang.org/x/sync/errgroup)
-func withErrGroup(ctx context.Context) error {
-    g, ctx := errgroup.WithContext(ctx)
-
-    g.Go(func() error {
-        return task1(ctx)
-    })
-
-    g.Go(func() error {
-        return task2(ctx)
-    })
-
-    return g.Wait()  // Returns first error
-}
+for r := range results { fmt.Println(r) }
 ```
 
-### 7. Race Detection
+**👐 Try it now:** Type this out (don't paste — this one's worth having in your fingers). Add a print inside the worker showing which worker took which job. Watch the jobs get distributed unevenly. That's load balancing, emerging for free.
+
+**🎯 Done when:** you can trace where `close(jobs)` matters. (It's what makes the workers' `range` loops end.)
+
+- [ ] Quest 6 complete 🌟
+
+---
+
+## Quest 7: The Race Detector ⏱️ ~15 min
+
+**One sentence:** Add `-race` to any run/test command and Go will *catch concurrency bugs for you* — it's a cheat code most languages don't have.
 
 ```bash
-# Run tests with race detector
-go test -race ./...
-
-# Run program with race detector
 go run -race main.go
+go test -race ./...
 ```
 
-```go
-// Example race condition
-var counter int
+**👐 Try it now:** Take your buggy (pre-mutex) counter from Quest 4 and run it with `-race`. Enjoy the giant WARNING with exact line numbers of the crime scene. Now run the fixed version — silence.
 
-func increment() {
-    counter++  // RACE: read-modify-write is not atomic
-}
+**🎯 Done when:** you've made the race detector yell at you once on purpose. From now on, always test with `-race`.
 
-// Fix with mutex
-var (
-    counter int
-    mu      sync.Mutex
-)
-
-func safeIncrement() {
-    mu.Lock()
-    counter++
-    mu.Unlock()
-}
-
-// Fix with atomic operations
-import "sync/atomic"
-
-var counter int64
-
-func atomicIncrement() {
-    atomic.AddInt64(&counter, 1)
-}
-```
+- [ ] Quest 7 complete
 
 ---
 
-## Hands-on Exercises
+## 🏗️ Boss Fight: Website Health Checker ⏱️ ~60–90 min (fine to split across days)
 
-### Exercise 1: Basic Goroutines
-Create a program that:
-1. Launches 5 goroutines that each print their ID
-2. Uses a WaitGroup to wait for all to complete
-3. Measures total execution time
+Build a concurrent uptime checker — a real tool you can actually use.
 
-### Exercise 2: Channel Communication
-Build a number generator:
-1. One goroutine generates numbers 1-10
-2. Another goroutine squares each number
-3. Main goroutine prints results
-4. Use channels to communicate
+**The spec:**
+1. Hardcode ~10 URLs (mix real ones with a fake like `https://this-is-not-real-12345.com`)
+2. A worker pool (3 workers) fetches them with `http.Get` (Quest 6)
+3. Each check has a 5-second timeout via context (Quests 3+5)
+4. Results (URL, status code or error, response time) come back on a results channel (Quest 2)
+5. Main prints a little report: `🟢 https://go.dev 200 (183ms)` / `🔴 https://fake.com — timeout`
+6. Run it with `-race` (Quest 7). Clean = victory.
 
-### Exercise 3: Worker Pool
-Implement a URL fetcher:
-1. Accept a list of URLs
-2. Create a worker pool of 3 workers
-3. Fetch all URLs concurrently
-4. Collect and print results
+**Session split:** ① fetch one URL with timeout, ② wrap in worker pool, ③ pretty report + `-race` pass.
 
-### Exercise 4: Timeout Handling
-Create a function that:
-1. Simulates a slow operation
-2. Accepts a context with timeout
-3. Returns early if context is cancelled
-4. Returns an appropriate error
+**🎯 Done when:** mixed 🟢/🔴 report prints, program exits cleanly, `-race` says nothing.
 
-### Exercise 5: Race Condition Fix
-Given this buggy code, fix the race condition:
-```go
-var balance int
-
-func deposit(amount int) { balance += amount }
-func withdraw(amount int) { balance -= amount }
-```
+- [ ] 🏆 Boss down — **commit:** `git commit -am "Module 03: concurrency achieved, sanity intact 🔥"`
 
 ---
 
-## Mini-Projects
+## 🧪 Optional Side Quests
 
-### Project 1: Concurrent Web Scraper
-Build a web scraper that fetches multiple pages concurrently.
-
-**Requirements:**
-- Accept a list of URLs
-- Limit concurrent requests (semaphore pattern)
-- Handle timeouts with context
-- Collect all results or errors
-- Graceful shutdown on interrupt
-
-### Project 2: Pub/Sub System
-Create an in-memory publish/subscribe system.
-
-**Requirements:**
-- Topics can have multiple subscribers
-- Publishers can send messages to topics
-- Subscribers receive messages via channels
-- Support unsubscribe
-- Handle slow subscribers (don't block)
-
-### Project 3: Rate Limiter
-Implement a token bucket rate limiter.
-
-**Requirements:**
-- Configurable rate (requests per second)
-- Configurable burst size
-- Thread-safe
-- Context-aware (support cancellation)
-- Return whether request was allowed
-
-### Project 4: Parallel File Processor
-Build a tool that processes files in parallel.
-
-**Requirements:**
-- Walk a directory tree
-- Process files concurrently (configurable workers)
-- Report progress
-- Handle errors gracefully
-- Support cancellation
+- **Pipeline** (~20 min): `generate → square → print`, each stage a goroutine connected by channels.
+- **Pub/Sub** (~40 min): topics, multiple subscribers each with their own channel, unsubscribe support.
+- **Rate limiter** (~40 min): token bucket, thread-safe, context-aware. (Preview: `time.Ticker` is your friend.)
 
 ---
 
-## Resources
+## 😵 Overwhelmed? Totally normal — this is THE hard module
 
-### Official Documentation
-- [Go Concurrency Patterns](https://go.dev/blog/pipelines)
-- [Advanced Go Concurrency Patterns](https://go.dev/blog/advanced-go-concurrency-patterns)
-- [Share Memory By Communicating](https://go.dev/blog/codelab-share)
+Minimum viable path: Quests 1, 2, 4, 6 + boss fight. Skip select/context for now — the boss fight can use a plain `http.Get` without timeouts, and Module 06 will re-teach context when you actually need it.
 
-### Tutorials
-- [Go by Example - Goroutines](https://gobyexample.com/goroutines)
-- [Go by Example - Channels](https://gobyexample.com/channels)
-- [Go by Example - Worker Pools](https://gobyexample.com/worker-pools)
-
-### Books
-- "Concurrency in Go" by Katherine Cox-Buday - **Highly Recommended**
-- "The Go Programming Language" - Chapter 8 & 9
-
-### Videos
-- [GopherCon 2017: Kavya Joshi - Understanding Channels](https://www.youtube.com/watch?v=KBZlN0izeiY)
-- [Google I/O 2012 - Go Concurrency Patterns](https://www.youtube.com/watch?v=f6kdp27TYZs)
-- [GopherCon 2018: Bryan Mills - Rethinking Classical Concurrency Patterns](https://www.youtube.com/watch?v=5zXAHh5tJqQ)
-
-### Tools
-- [golang.org/x/sync/errgroup](https://pkg.go.dev/golang.org/x/sync/errgroup) - Error group
-- [golang.org/x/sync/semaphore](https://pkg.go.dev/golang.org/x/sync/semaphore) - Weighted semaphore
+Also allowed: do one quest per day for a week. That's a *great* pace for this module.
 
 ---
 
-## Checklist
+## 📚 If you want more
 
-### Goroutines
-- [ ] Create goroutines with `go` keyword
-- [ ] Pass arguments to goroutines correctly
-- [ ] Understand goroutine lifecycle
-- [ ] Know goroutine memory cost
-
-### Channels
-- [ ] Create buffered and unbuffered channels
-- [ ] Send and receive values
-- [ ] Close channels properly
-- [ ] Range over channels
-- [ ] Use directional channels in functions
-
-### Select
-- [ ] Use select with multiple channels
-- [ ] Implement timeouts
-- [ ] Use default case for non-blocking
-- [ ] Handle channel closing in select
-
-### Sync Package
-- [ ] WaitGroup for coordination
-- [ ] Mutex for mutual exclusion
-- [ ] RWMutex for read-heavy workloads
-- [ ] Once for one-time initialization
-- [ ] Cond for condition variables
-
-### Context
-- [ ] Create contexts (Background, TODO)
-- [ ] WithCancel for manual cancellation
-- [ ] WithTimeout and WithDeadline
-- [ ] WithValue (when appropriate)
-- [ ] Check ctx.Done() in long operations
-- [ ] Propagate context through call stack
-
-### Patterns
-- [ ] Worker pool
-- [ ] Fan-in / Fan-out
-- [ ] Pipeline
-- [ ] Semaphore (bounded concurrency)
-- [ ] Error group
-
-### Race Detection
-- [ ] Run tests with -race flag
-- [ ] Identify common race conditions
-- [ ] Fix races with proper synchronization
-- [ ] Use atomic operations when appropriate
+- [Go by Example: Goroutines](https://gobyexample.com/goroutines) · [Channels](https://gobyexample.com/channels) · [Worker Pools](https://gobyexample.com/worker-pools)
+- 🎥 [Understanding Channels — Kavya Joshi](https://www.youtube.com/watch?v=KBZlN0izeiY) — best 30 min you'll spend on this topic
+- 📖 "Concurrency in Go" by Katherine Cox-Buday — when you want depth later
 
 ---
 
-## Next Steps
+## ➡️ Next up
 
-Once you've completed this module, move on to:
-
-**[04-testing](../04-testing/)** - Unit testing, benchmarks, and writing testable code.
+**[04-testing](../04-testing/)** — short, satisfying module. Or if you're itching to build something visible, it's officially fine to jump to **[05-cli-tools](../05-cli-tools/)** and circle back to testing after.

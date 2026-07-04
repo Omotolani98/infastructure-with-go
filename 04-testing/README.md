@@ -1,105 +1,102 @@
-# Module 04: Testing
+# Module 04: Testing ✅
 
-## Overview
+> **The pitch:** Testing in Go is weirdly satisfying — it's built into the language, there's zero setup, and every green `PASS` is a tiny dopamine pellet. This is also the shortest module in Part 1. You can genuinely finish it in a weekend of short sessions.
 
-Testing is fundamental to writing reliable Go code. This module covers Go's built-in testing framework, table-driven tests, benchmarks, mocks, and testing best practices. Well-tested code is essential for infrastructure tools where reliability is critical.
+**⏱️ Total: ~3–4 hours in 15–25 min quests.**
 
-**Why this matters for Infrastructure Engineering:**
-- Infrastructure tools must be reliable - bugs can cause outages
-- Tests enable confident refactoring and changes
-- Kubernetes controllers need extensive testing for correctness
-- Benchmarks help optimize performance-critical paths
+**You need:** Modules 01–02. (Module 03 only for the last quest, which is optional.)
 
 ---
 
-## Prerequisites
+## 🚀 Quick Win (5 minutes — your first green PASS)
 
-- Completed [01-go-fundamentals](../01-go-fundamentals/) through [03-concurrency](../03-concurrency/)
-- Understanding of structs, interfaces, and basic concurrency
+```bash
+mkdir -p ~/go-quests/04 && cd ~/go-quests/04
+go mod init quests/04
+cat << 'EOF' > math.go
+package main
 
----
-
-## Learning Objectives
-
-By the end of this module, you will be able to:
-
-- [ ] Write unit tests using the testing package
-- [ ] Use table-driven tests effectively
-- [ ] Create test helpers and utilities
-- [ ] Write and run benchmarks
-- [ ] Use mocks and fakes for testing
-- [ ] Achieve good test coverage
-- [ ] Write integration tests
-- [ ] Test concurrent code
-
----
-
-## Key Concepts
-
-### 1. Basic Testing
-
-```go
-// math.go
-package math
-
-func Add(a, b int) int {
-    return a + b
-}
-
-func Divide(a, b float64) (float64, error) {
-    if b == 0 {
-        return 0, errors.New("division by zero")
-    }
-    return a / b, nil
-}
-```
-
-```go
-// math_test.go
-package math
+func Add(a, b int) int { return a + b }
+EOF
+cat << 'EOF' > math_test.go
+package main
 
 import "testing"
 
 func TestAdd(t *testing.T) {
-    result := Add(2, 3)
-    if result != 5 {
-        t.Errorf("Add(2, 3) = %d; want 5", result)
+    if got := Add(2, 3); got != 5 {
+        t.Errorf("Add(2, 3) = %d; want 5", got)
     }
 }
+EOF
+go test -v
+```
 
+```
+=== RUN   TestAdd
+--- PASS: TestAdd (0.00s)
+PASS
+```
+
+That's the whole testing framework. A file ending in `_test.go`, a function starting with `Test`, and `go test`. No installs, no config, no YAML. ✅
+
+> 🔁 **Back after a break?** `go test -v ./...` in your quest folder — watching old tests still pass is the warm-up. Then next unticked box.
+
+---
+
+## 🗺️ Quest Map
+
+| Quest | Time | You get |
+|-------|------|---------|
+| 1. Test basics | ~15 min | PASS/FAIL, `t.Errorf` vs `t.Fatalf` |
+| 2. Table-driven tests 🌟 | ~25 min | THE Go testing pattern |
+| 3. Fakes | ~25 min | Test code that talks to databases/APIs — without them |
+| 4. HTTP testing | ~20 min | Test servers & clients with `httptest` |
+| 5. Benchmarks & coverage | ~20 min | Speed numbers + pretty coverage maps |
+| 6. Testing concurrent code | ~15 min | `-race` in tests (optional if you skipped Mod 03) |
+| 🏗️ Boss fight | ~45 min | Armor-plate your Module 02 boss project |
+
+---
+
+## Quest 1: Test Basics ⏱️ ~15 min
+
+**One sentence:** `t.Errorf` says "this is wrong, keep checking other things"; `t.Fatalf` says "this is so wrong there's no point continuing."
+
+```go
 func TestDivide(t *testing.T) {
     result, err := Divide(10, 2)
     if err != nil {
-        t.Fatalf("unexpected error: %v", err)
+        t.Fatalf("unexpected error: %v", err) // Fatal: can't check result if err
     }
     if result != 5 {
-        t.Errorf("Divide(10, 2) = %f; want 5", result)
+        t.Errorf("Divide(10, 2) = %f; want 5", result) // Error: note it, continue
     }
 }
 
+// Don't forget the sad path — it's half the point:
 func TestDivideByZero(t *testing.T) {
-    _, err := Divide(10, 0)
-    if err == nil {
-        t.Error("expected error for division by zero")
+    if _, err := Divide(10, 0); err == nil {
+        t.Error("expected error for division by zero, got none")
     }
 }
 ```
 
 ```bash
-# Run tests
-go test ./...
-
-# Verbose output
-go test -v ./...
-
-# Run specific test
-go test -run TestAdd ./...
-
-# With coverage
-go test -cover ./...
+go test ./...          # run everything
+go test -v -run TestDivide   # verbose, just this test
 ```
 
-### 2. Table-Driven Tests
+**👐 Try it now:** Write `Divide` + both tests above. Then **break `Divide` on purpose** and enjoy how precisely the failure message points at the crime.
+
+**🎯 Done when:** you've seen both a real PASS and a real FAIL.
+
+- [ ] Quest 1 complete
+
+---
+
+## Quest 2: Table-Driven Tests 🌟 ⏱️ ~25 min
+
+**One sentence:** Instead of copy-pasting test functions, you write ONE loop over a slice of cases — this is how the entire Go standard library is tested.
 
 ```go
 func TestAdd(t *testing.T) {
@@ -108,575 +105,220 @@ func TestAdd(t *testing.T) {
         a, b     int
         expected int
     }{
-        {"positive numbers", 2, 3, 5},
-        {"negative numbers", -2, -3, -5},
-        {"mixed numbers", -2, 3, 1},
+        {"positives", 2, 3, 5},
+        {"negatives", -2, -3, -5},
         {"zeros", 0, 0, 0},
     }
 
     for _, tt := range tests {
         t.Run(tt.name, func(t *testing.T) {
-            result := Add(tt.a, tt.b)
-            if result != tt.expected {
-                t.Errorf("Add(%d, %d) = %d; want %d",
-                    tt.a, tt.b, result, tt.expected)
-            }
-        })
-    }
-}
-
-// With error cases
-func TestDivide(t *testing.T) {
-    tests := []struct {
-        name      string
-        a, b      float64
-        expected  float64
-        wantError bool
-    }{
-        {"normal division", 10, 2, 5, false},
-        {"decimal result", 7, 2, 3.5, false},
-        {"division by zero", 10, 0, 0, true},
-    }
-
-    for _, tt := range tests {
-        t.Run(tt.name, func(t *testing.T) {
-            result, err := Divide(tt.a, tt.b)
-
-            if tt.wantError {
-                if err == nil {
-                    t.Error("expected error but got none")
-                }
-                return
-            }
-
-            if err != nil {
-                t.Fatalf("unexpected error: %v", err)
-            }
-
-            if result != tt.expected {
-                t.Errorf("got %f; want %f", result, tt.expected)
+            if got := Add(tt.a, tt.b); got != tt.expected {
+                t.Errorf("Add(%d, %d) = %d; want %d", tt.a, tt.b, got, tt.expected)
             }
         })
     }
 }
 ```
 
-### 3. Test Helpers
+The joy of this pattern: **adding a test case = adding one line.** Found a bug? Add the failing case, fix the code, watch it go green. That loop is addictive in the best way.
+
+**👐 Try it now:** Write `IsPalindrome(s string) bool` and a table test with 6+ cases (`"racecar"`, `""`, `"go"`, one with spaces...). At least one case should surprise you.
+
+**🎯 Done when:** `go test -v` shows a named subtest per case, like `TestIsPalindrome/racecar`.
+
+- [ ] Quest 2 complete 🌟
+
+---
+
+## Quest 3: Fakes — testing the untestable ⏱️ ~25 min
+
+**One sentence:** If your code depends on an *interface* (Module 02!), your tests can hand it a fake — no database, no network, no tears.
 
 ```go
-// Test helper function
-func assertEqual(t *testing.T, got, want int) {
-    t.Helper()  // Marks this as helper (better error reporting)
-    if got != want {
-        t.Errorf("got %d; want %d", got, want)
-    }
-}
-
-// Test setup/teardown
-func setupTestDB(t *testing.T) (*sql.DB, func()) {
-    t.Helper()
-
-    db, err := sql.Open("postgres", "test-connection-string")
-    if err != nil {
-        t.Fatalf("failed to open db: %v", err)
-    }
-
-    // Return cleanup function
-    cleanup := func() {
-        db.Close()
-    }
-
-    return db, cleanup
-}
-
-func TestWithDB(t *testing.T) {
-    db, cleanup := setupTestDB(t)
-    defer cleanup()
-
-    // Use db...
-}
-
-// Using t.Cleanup (Go 1.14+)
-func setupTestDB(t *testing.T) *sql.DB {
-    t.Helper()
-
-    db, err := sql.Open("postgres", "test-connection-string")
-    if err != nil {
-        t.Fatalf("failed to open db: %v", err)
-    }
-
-    t.Cleanup(func() {
-        db.Close()
-    })
-
-    return db
-}
-
-// Temporary directory
-func TestWithTempDir(t *testing.T) {
-    dir := t.TempDir()  // Auto-cleaned up
-
-    // Write files to dir...
-}
-```
-
-### 4. Mocks and Fakes
-
-```go
-// Interface to mock
+// Production code depends on the interface, not the real thing:
 type UserStore interface {
     GetUser(id string) (*User, error)
     SaveUser(user *User) error
 }
 
-// Fake implementation for testing
+// The fake: a map pretending to be a database. 15 lines. No libraries.
 type FakeUserStore struct {
     users map[string]*User
 }
 
-func NewFakeUserStore() *FakeUserStore {
-    return &FakeUserStore{
-        users: make(map[string]*User),
-    }
-}
-
 func (f *FakeUserStore) GetUser(id string) (*User, error) {
-    user, ok := f.users[id]
+    u, ok := f.users[id]
     if !ok {
         return nil, ErrNotFound
     }
-    return user, nil
+    return u, nil
 }
 
-func (f *FakeUserStore) SaveUser(user *User) error {
-    f.users[user.ID] = user
+func (f *FakeUserStore) SaveUser(u *User) error {
+    f.users[u.ID] = u
     return nil
 }
 
-// Using the fake in tests
+// Test the real service against the fake store:
 func TestCreateUser(t *testing.T) {
-    store := NewFakeUserStore()
+    store := &FakeUserStore{users: map[string]*User{}}
     service := NewUserService(store)
 
     user, err := service.CreateUser("alice", "alice@example.com")
     if err != nil {
         t.Fatalf("unexpected error: %v", err)
     }
-
-    // Verify user was stored
-    stored, err := store.GetUser(user.ID)
-    if err != nil {
-        t.Fatalf("user not found in store: %v", err)
-    }
-
-    if stored.Email != "alice@example.com" {
-        t.Errorf("email mismatch")
-    }
-}
-
-// Mock with verification
-type MockUserStore struct {
-    GetUserFunc  func(id string) (*User, error)
-    SaveUserFunc func(user *User) error
-
-    GetUserCalls []string
-    SaveUserCalls []*User
-}
-
-func (m *MockUserStore) GetUser(id string) (*User, error) {
-    m.GetUserCalls = append(m.GetUserCalls, id)
-    return m.GetUserFunc(id)
-}
-
-func (m *MockUserStore) SaveUser(user *User) error {
-    m.SaveUserCalls = append(m.SaveUserCalls, user)
-    return m.SaveUserFunc(user)
-}
-
-func TestCreateUserCallsStore(t *testing.T) {
-    mock := &MockUserStore{
-        SaveUserFunc: func(user *User) error {
-            return nil
-        },
-    }
-
-    service := NewUserService(mock)
-    service.CreateUser("bob", "bob@example.com")
-
-    if len(mock.SaveUserCalls) != 1 {
-        t.Errorf("expected 1 SaveUser call, got %d", len(mock.SaveUserCalls))
+    if _, err := store.GetUser(user.ID); err != nil {
+        t.Errorf("user never made it to the store")
     }
 }
 ```
 
-### 5. Benchmarks
+This is *why* Quest 3 of Module 02 mattered. Interface in production code → fake in tests → fast, reliable tests forever.
+
+**👐 Try it now:** Write a `Notifier` interface, a `FakeNotifier` that records messages into a slice, and test that your `alertOnFailure()` function actually sends the right message.
+
+**🎯 Done when:** your test asserts on `fake.sentMessages` and passes.
+
+- [ ] Quest 3 complete
+
+---
+
+## Quest 4: HTTP Testing ⏱️ ~20 min
+
+**One sentence:** `httptest` gives you fake servers and fake requests, so you can test HTTP code with zero real network.
 
 ```go
-func BenchmarkAdd(b *testing.B) {
-    for i := 0; i < b.N; i++ {
-        Add(1, 2)
-    }
-}
-
-// With setup
-func BenchmarkProcess(b *testing.B) {
-    data := generateTestData(1000)  // Setup
-
-    b.ResetTimer()  // Don't count setup time
-
-    for i := 0; i < b.N; i++ {
-        Process(data)
-    }
-}
-
-// Benchmark with different inputs
-func BenchmarkSort(b *testing.B) {
-    sizes := []int{10, 100, 1000, 10000}
-
-    for _, size := range sizes {
-        b.Run(fmt.Sprintf("size-%d", size), func(b *testing.B) {
-            data := generateRandomSlice(size)
-            b.ResetTimer()
-
-            for i := 0; i < b.N; i++ {
-                sorted := make([]int, len(data))
-                copy(sorted, data)
-                sort.Ints(sorted)
-            }
-        })
-    }
-}
-
-// Memory benchmarks
-func BenchmarkAllocation(b *testing.B) {
-    b.ReportAllocs()
-
-    for i := 0; i < b.N; i++ {
-        _ = make([]byte, 1024)
-    }
-}
-```
-
-```bash
-# Run benchmarks
-go test -bench=. ./...
-
-# With memory stats
-go test -bench=. -benchmem ./...
-
-# Specific benchmark
-go test -bench=BenchmarkAdd ./...
-
-# Compare benchmarks (using benchstat)
-go test -bench=. -count=10 ./... > old.txt
-# make changes
-go test -bench=. -count=10 ./... > new.txt
-benchstat old.txt new.txt
-```
-
-### 6. Test Coverage
-
-```bash
-# Generate coverage report
-go test -coverprofile=coverage.out ./...
-
-# View in browser
-go tool cover -html=coverage.out
-
-# Coverage by function
-go tool cover -func=coverage.out
-
-# Coverage percentage only
-go test -cover ./...
-```
-
-```go
-// Testing unexported functions via exported ones
-// Keep tests in same package to access unexported items
-
-// For black-box testing (recommended), use _test package
-package mypackage_test
-
-import (
-    "testing"
-    "mypackage"
-)
-
-func TestPublicAPI(t *testing.T) {
-    // Only tests exported API
-}
-```
-
-### 7. Testing HTTP
-
-```go
-import (
-    "net/http"
-    "net/http/httptest"
-    "testing"
-)
-
-func TestHandler(t *testing.T) {
-    // Create request
-    req := httptest.NewRequest("GET", "/users/123", nil)
-
-    // Create response recorder
-    rr := httptest.NewRecorder()
-
-    // Call handler
-    handler := http.HandlerFunc(GetUserHandler)
-    handler.ServeHTTP(rr, req)
-
-    // Check status code
-    if rr.Code != http.StatusOK {
-        t.Errorf("got status %d; want %d", rr.Code, http.StatusOK)
-    }
-
-    // Check body
-    expected := `{"id":"123","name":"test"}`
-    if rr.Body.String() != expected {
-        t.Errorf("got body %s; want %s", rr.Body.String(), expected)
-    }
-}
-
-// Testing HTTP client code
+// Testing a CLIENT: spin up a real-but-local server in one line
 func TestAPIClient(t *testing.T) {
-    // Create test server
     server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-        w.WriteHeader(http.StatusOK)
         w.Write([]byte(`{"status":"ok"}`))
     }))
     defer server.Close()
 
-    // Use test server URL
-    client := NewAPIClient(server.URL)
-    result, err := client.GetStatus()
-
-    if err != nil {
-        t.Fatalf("unexpected error: %v", err)
-    }
-
+    client := NewAPIClient(server.URL) // point client at the fake
+    result, _ := client.GetStatus()
     if result.Status != "ok" {
-        t.Errorf("got status %s; want ok", result.Status)
+        t.Errorf("got %s; want ok", result.Status)
+    }
+}
+
+// Testing a HANDLER: fake request in, recorded response out
+func TestHandler(t *testing.T) {
+    req := httptest.NewRequest("GET", "/users/123", nil)
+    rr := httptest.NewRecorder()
+
+    http.HandlerFunc(GetUserHandler).ServeHTTP(rr, req)
+
+    if rr.Code != http.StatusOK {
+        t.Errorf("got status %d; want 200", rr.Code)
     }
 }
 ```
 
-### 8. Testing Concurrent Code
+**👐 Try it now:** Remember your Module 03 health checker? Write a test for its fetch function using `httptest.NewServer` — one server that returns 200, one that returns 500. No internet needed.
+
+**🎯 Done when:** your tests pass in airplane mode. (Genuinely try it if you want — it's a fun flex.)
+
+- [ ] Quest 4 complete
+
+---
+
+## Quest 5: Benchmarks & Coverage ⏱️ ~20 min
+
+**One sentence:** Benchmarks give you speed numbers, coverage gives you a colored map of what your tests actually touch — both are one command away.
+
+```go
+func BenchmarkAdd(b *testing.B) {
+    for i := 0; i < b.N; i++ {  // Go picks N for you, don't worry about it
+        Add(1, 2)
+    }
+}
+```
+
+```bash
+go test -bench=. -benchmem     # speed + memory allocations
+go test -coverprofile=c.out && go tool cover -html=c.out   # THE fun one
+```
+
+That last command opens your code in a browser with **green = tested, red = untested**. It's basically a video-game minimap of your test suite.
+
+**👐 Try it now:** Benchmark string concatenation with `+` in a loop vs `strings.Builder` on 1000 pieces. The difference will be comically large. Then run the coverage map on your quest folder and gawk at the red bits.
+
+**🎯 Done when:** you've seen the HTML coverage map and one shocking benchmark number.
+
+- [ ] Quest 5 complete
+
+---
+
+## Quest 6: Testing Concurrent Code ⏱️ ~15 min (skip if you skipped Module 03)
+
+**One sentence:** Same tests, plus `-race`, plus timeouts so a deadlock fails the test instead of hanging it.
 
 ```go
 func TestConcurrentAccess(t *testing.T) {
     counter := NewSafeCounter()
-
     var wg sync.WaitGroup
     for i := 0; i < 100; i++ {
         wg.Add(1)
-        go func() {
-            defer wg.Done()
-            counter.Increment()
-        }()
+        go func() { defer wg.Done(); counter.Increment() }()
     }
-
     wg.Wait()
-
     if counter.Value() != 100 {
         t.Errorf("got %d; want 100", counter.Value())
     }
 }
-
-// Test with race detector
-// go test -race ./...
-
-// Testing channels
-func TestWorker(t *testing.T) {
-    jobs := make(chan int, 3)
-    results := make(chan int, 3)
-
-    go worker(jobs, results)
-
-    // Send jobs
-    jobs <- 1
-    jobs <- 2
-    jobs <- 3
-    close(jobs)
-
-    // Collect results with timeout
-    timeout := time.After(time.Second)
-    var got []int
-
-    for i := 0; i < 3; i++ {
-        select {
-        case r := <-results:
-            got = append(got, r)
-        case <-timeout:
-            t.Fatal("timeout waiting for results")
-        }
-    }
-
-    // Verify results...
-}
 ```
 
----
-
-## Hands-on Exercises
-
-### Exercise 1: Table-Driven Tests
-Write table-driven tests for a string utility package:
-1. `Reverse(s string) string`
-2. `IsPalindrome(s string) bool`
-3. `WordCount(s string) int`
-
-### Exercise 2: Test Helpers
-Create test helpers for:
-1. Comparing slices
-2. Setting up temporary files
-3. Creating test configurations
-
-### Exercise 3: Mocking
-Given an interface for a payment processor:
-```go
-type PaymentProcessor interface {
-    Charge(amount int, cardToken string) (string, error)
-    Refund(transactionID string) error
-}
+```bash
+go test -race ./...   # from now on, this is just how you run tests
 ```
-1. Create a mock implementation
-2. Write tests for an order service that uses it
 
-### Exercise 4: Benchmarks
-Write benchmarks to compare:
-1. String concatenation: `+` vs `strings.Builder`
-2. Map access: with and without pre-allocation
-3. JSON marshaling: `encoding/json` vs manual formatting
+**🎯 Done when:** your SafeCounter from Module 03 passes this test under `-race`.
 
-### Exercise 5: HTTP Testing
-Write tests for a REST API with:
-1. GET /users - list users
-2. POST /users - create user
-3. GET /users/:id - get user
-4. Error handling for invalid requests
+- [ ] Quest 6 complete
 
 ---
 
-## Mini-Projects
+## 🏗️ Boss Fight: Armor-Plate Baby Kubernetes ⏱️ ~45 min
 
-### Project 1: Test Coverage Challenge
-Take an existing small project and:
+Go back to your Module 02 resource manager and give it a real test suite. Testing *your own* code hits different — you'll find at least one actual bug. (Everyone does. It's a rite of passage.)
 
-**Requirements:**
-- Achieve 80%+ test coverage
-- Use table-driven tests throughout
-- Add benchmarks for performance-critical functions
-- Document test patterns used
+**The spec:**
+1. Table-driven tests for `Add` / `Get` / `Delete` (happy paths + "not found" + "duplicate add")
+2. Use `errors.Is(err, ErrNotFound)` in your assertions
+3. A test helper `newTestManager(t *testing.T)` that pre-loads test resources (use `t.Helper()`)
+4. Run the coverage map. Get the core files mostly green — **don't chase 100%, that's a trap**. 70–80% and every error path tested beats 100% any day.
 
-### Project 2: Mock Generator
-Build a simple mock generator tool.
+**🎯 Done when:** `go test -cover` runs green on your Module 02 project and found-and-fixed at least one surprise.
 
-**Requirements:**
-- Parse Go interfaces
-- Generate mock implementations
-- Include call tracking
-- Support configurable return values
-
-### Project 3: Test Reporter
-Create a custom test result reporter.
-
-**Requirements:**
-- Parse `go test -json` output
-- Generate HTML report with coverage
-- Show slowest tests
-- Highlight failing tests
-
-### Project 4: Load Tester
-Build a simple HTTP load testing tool.
-
-**Requirements:**
-- Configurable concurrency
-- Request rate limiting
-- Report percentiles (p50, p95, p99)
-- Test with various scenarios
+- [ ] 🏆 Boss down — **commit:** `git commit -am "Module 04: my code has armor now 🛡️"`
 
 ---
 
-## Resources
+## 🧪 Optional Side Quests
 
-### Official Documentation
-- [Testing Package](https://pkg.go.dev/testing)
-- [Table Driven Tests](https://github.com/golang/go/wiki/TableDrivenTests)
-- [HTTP Testing](https://pkg.go.dev/net/http/httptest)
-
-### Tutorials
-- [Learn Go with Tests](https://quii.gitbook.io/learn-go-with-tests/) - **Highly Recommended**
-- [Go Testing By Example](https://go.dev/blog/examples)
-- [Writing Table Driven Tests](https://dave.cheney.net/2019/05/07/prefer-table-driven-tests)
-
-### Tools
-- [testify](https://github.com/stretchr/testify) - Assertions and mocks
-- [gomock](https://github.com/golang/mock) - Mocking framework
-- [go-cmp](https://github.com/google/go-cmp) - Deep equality comparison
-- [gofakeit](https://github.com/brianvoe/gofakeit) - Fake data generator
-
-### Videos
-- [GopherCon 2017: Mitchell Hashimoto - Advanced Testing](https://www.youtube.com/watch?v=8hQG7QlcLBk)
-- [GopherCon 2019: Dave Cheney - Absolute Unit Testing](https://www.youtube.com/watch?v=UKe5sX1dZ0k)
+- **Benchmark duel** (~20 min): map access with vs without pre-allocated size; JSON marshal vs manual `fmt.Sprintf`.
+- **REST API test suite** (~40 min): a tiny users API (GET/POST) tested entirely with `httptest`. Great prep for Module 06.
 
 ---
 
-## Checklist
+## 😵 Overwhelmed? The minimum viable module
 
-### Basic Testing
-- [ ] Write test files (*_test.go)
-- [ ] Name tests properly (TestXxx)
-- [ ] Use t.Error vs t.Fatal appropriately
-- [ ] Run tests with go test
-
-### Table-Driven Tests
-- [ ] Structure test cases properly
-- [ ] Use t.Run for subtests
-- [ ] Include edge cases
-- [ ] Name test cases descriptively
-
-### Test Helpers
-- [ ] Use t.Helper()
-- [ ] Create setup/teardown functions
-- [ ] Use t.Cleanup()
-- [ ] Use t.TempDir()
-
-### Mocking
-- [ ] Design testable interfaces
-- [ ] Create fake implementations
-- [ ] Create mock with call tracking
-- [ ] Verify mock interactions
-
-### Benchmarks
-- [ ] Write benchmark functions
-- [ ] Use b.ResetTimer()
-- [ ] Use b.ReportAllocs()
-- [ ] Compare benchmarks with benchstat
-
-### Coverage
-- [ ] Generate coverage reports
-- [ ] View coverage in browser
-- [ ] Understand coverage limitations
-- [ ] Target meaningful coverage
-
-### HTTP Testing
-- [ ] Use httptest.NewRequest
-- [ ] Use httptest.NewRecorder
-- [ ] Use httptest.NewServer
-- [ ] Test error responses
-
-### Concurrent Testing
-- [ ] Test with race detector
-- [ ] Use proper synchronization
-- [ ] Handle timeouts
-- [ ] Test channel behavior
+Quests 1 + 2 and call it done. Table-driven tests are 80% of real-world Go testing. Fakes and httptest will re-appear naturally in Modules 05–06 when you actually need them.
 
 ---
 
-## Next Steps
+## 📚 If you want more
 
-Congratulations on completing Part 1: Go Foundations! Move on to:
+- [Learn Go with Tests](https://quii.gitbook.io/learn-go-with-tests/) — free book, tiny chapters, ideal for 15-min sessions
+- [Prefer table driven tests — Dave Cheney](https://dave.cheney.net/2019/05/07/prefer-table-driven-tests)
+- [testify](https://github.com/stretchr/testify) — the assertion library you'll meet in most real codebases
 
-**[05-cli-tools](../05-cli-tools/)** - Building production-ready command-line tools with Cobra and Viper.
+---
+
+## ➡️ Next up
+
+🎉 **That's Part 1 done. You can write real Go.** Next is the fun zone:
+
+**[05-cli-tools](../05-cli-tools/)** — build your own `kubectl`-style CLI with subcommands and flags. The most immediately-gratifying module in the whole curriculum.
